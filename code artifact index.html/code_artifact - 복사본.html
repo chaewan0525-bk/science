@@ -1,0 +1,2728 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>온길 — 날씨맞춤 산책 메이트</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Leaflet 지도 라이브러리 CSS (오프라인/차단 시 SVG 레이더 지도로 자동 전환) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Pretendard', '-apple-system', 'BlinkMacSystemFont', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', 'sans-serif'],
+          },
+          colors: {
+            forest: {
+              50: '#f0fdf6',
+              100: '#dcfce9',
+              200: '#bbf7d4',
+              300: '#86efb2',
+              400: '#4ade86',
+              500: '#16a34a',
+              600: '#15803d',
+              700: '#166534',
+              800: '#14532d',
+              900: '#0f3f23',
+            },
+            skycard: {
+              50: '#f0f8ff',
+              100: '#e0f1fe',
+              200: '#bae2fd',
+              500: '#0ea5e9',
+              600: '#0284c7',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* 커스텀 슬라이더 스타일 */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 9999px;
+      background: #e2e8f0;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: #15803d;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: #15803d;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+      cursor: pointer;
+    }
+    /* 부드러운 스크롤바 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    /* 모달 애니메이션 */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(10px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-fade-up {
+      animation: fadeUp 0.2s ease-out forwards;
+    }
+    /* GPS 현재 위치 펄스 애니메이션 */
+    @keyframes gpsPulse {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(14, 165, 233, 0.55); }
+      70% { transform: scale(1); box-shadow: 0 0 0 12px rgba(14, 165, 233, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(14, 165, 233, 0); }
+    }
+    .gps-pulse-dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #0284c7;
+      border: 3px solid #ffffff;
+      animation: gpsPulse 1.8s infinite;
+    }
+    /* Leaflet 지도 z-index가 모달 위로 올라오지 않도록 제어 */
+    #walk-map {
+      z-index: 1;
+    }
+    .leaflet-popup-content-wrapper {
+      border-radius: 16px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+      font-family: inherit;
+    }
+    .leaflet-tooltip.distance-label {
+      background: #0f172a;
+      color: #ffffff;
+      border: none;
+      border-radius: 9999px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 700;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
+    }
+    .leaflet-tooltip.distance-label::before {
+      display: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+
+  <!-- 토스트 알림 컨테이너 -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- 상단 헤더 -->
+  <header class="bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <!-- 로고 및 위치 정보 -->
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-forest-600 to-emerald-500 flex items-center justify-center text-white shadow-sm shrink-0">
+              <!-- 인라인 SVG 로고 아이콘 (나뭇잎 + 길) -->
+              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+                <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+              </svg>
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h1 class="text-lg font-bold tracking-tight text-slate-900">온길</h1>
+                <span class="hidden sm:inline-block text-xs font-medium text-forest-700 bg-forest-50 border border-forest-200 px-2 py-0.5 rounded-full">날씨맞춤 산책 메이트</span>
+                <span class="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">시뮬레이션</span>
+              </div>
+              <p class="text-xs text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
+                <svg class="w-3.5 h-3.5 text-forest-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
+                </svg>
+                <span id="header-location-name" class="font-medium text-slate-700">경기도 의왕시 포일동</span>
+                <span class="text-slate-300">|</span>
+                <span id="header-grid-badge" class="font-mono text-[11px] text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">격자 (60, 121)</span>
+                <span id="header-gps-accuracy" class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">기본 위치</span>
+              </p>
+            </div>
+          </div>
+          <!-- 모바일용 액션 버튼 -->
+          <div class="flex md:hidden items-center gap-1.5">
+            <button id="btn-open-add-course-mobile" class="p-2 rounded-xl bg-forest-50 text-forest-700 border border-forest-200 hover:bg-forest-100 transition" title="산책로 추가">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button id="btn-open-api-mobile" class="p-2 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition" title="API 연동 설정">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 위치 선택 및 데스크톱 액션 버튼 -->
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="preset-location" aria-label="지역 프리셋 선택" class="text-xs sm:text-sm bg-slate-50 border border-slate-200 text-slate-700 rounded-xl px-3 py-2 focus:ring-2 focus:ring-forest-500/30 focus:border-forest-500 outline-none">
+            <option value="poil">의왕시 포일동 (기본)</option>
+            <option value="baegun">백운호수 인근</option>
+            <option value="wangsong">왕송호수 인근</option>
+            <option value="cheonggye">청계동 인근</option>
+          </select>
+          <button id="btn-gps" class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium bg-white border border-slate-200 text-slate-700 hover:border-skycard-300 hover:text-skycard-600 hover:bg-skycard-50/60 rounded-xl px-3 py-2 transition">
+            <span id="gps-status-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+            <span id="gps-btn-label">GPS 내 위치</span>
+          </button>
+          <button id="btn-open-add-course" class="hidden md:inline-flex items-center gap-1.5 text-sm font-medium bg-forest-600 text-white hover:bg-forest-700 rounded-xl px-3.5 py-2 shadow-sm transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>산책로 추가</span>
+          </button>
+          <button id="btn-open-api" class="hidden md:inline-flex items-center gap-1.5 text-sm font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 rounded-xl px-3.5 py-2 transition">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>API 설정</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- 메인 콘텐츠 -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 space-y-5">
+
+    <!-- 개인정보 로컬 처리 안내 -->
+    <div class="flex items-start sm:items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200/80 rounded-2xl px-4 py-2.5 shadow-sm">
+      <svg class="w-4 h-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+      <span>위치 정보(GPS), 첨부 사진, 활동 기록은 외부 서버로 전송되지 않고 <strong>브라우저 내부에서만</strong> 격자 변환·지도 시각화·이동 거리 분석에 사용됩니다.</span>
+    </div>
+
+    <!-- 상단 요약 스트립: 날씨/대기질 카드 + 오늘 활동량 카드 -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <!-- 날씨·대기질 요약 (하늘색 테마) -->
+      <div class="lg:col-span-7 bg-gradient-to-br from-skycard-50 via-white to-skycard-100/70 border border-skycard-200/80 rounded-3xl p-5 shadow-sm">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span id="summary-scenario-label" class="text-xs font-semibold text-skycard-600 bg-white/90 border border-skycard-200 px-2.5 py-0.5 rounded-full">2026-12-29(화) 16:00 기준</span>
+              <span id="summary-sunset-badge" class="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">일몰 17:20 임박</span>
+            </div>
+            <div class="flex items-baseline gap-3 mt-2">
+              <span id="summary-temp" class="text-4xl font-extrabold text-slate-900 tracking-tight">2℃</span>
+              <span class="text-sm text-slate-600">체감 <strong id="summary-feels" class="text-slate-800">0℃</strong></span>
+              <span id="summary-sky" class="text-sm font-semibold text-skycard-600">맑음</span>
+            </div>
+          </div>
+          <div id="summary-weather-icon" class="w-14 h-14 rounded-2xl bg-white/80 border border-skycard-200 flex items-center justify-center text-skycard-500 shadow-sm">
+            <!-- JS로 아이콘 주입 -->
+          </div>
+        </div>
+
+        <!-- 대기질 & 강수 배지 -->
+        <div class="grid grid-cols-3 gap-2.5 mt-4">
+          <div class="bg-white/85 rounded-2xl p-2.5 border border-skycard-200/60">
+            <div class="text-[11px] text-slate-500">강수확률</div>
+            <div id="summary-pop" class="text-base font-bold text-slate-800 mt-0.5">0%</div>
+          </div>
+          <div class="bg-white/85 rounded-2xl p-2.5 border border-skycard-200/60">
+            <div class="text-[11px] text-slate-500">미세먼지 (PM10)</div>
+            <div id="summary-pm10" class="text-sm font-bold text-emerald-700 mt-0.5">보통 (34㎍/㎥)</div>
+          </div>
+          <div class="bg-white/85 rounded-2xl p-2.5 border border-skycard-200/60">
+            <div class="text-[11px] text-slate-500">초미세먼지 (PM2.5)</div>
+            <div id="summary-pm25" class="text-sm font-bold text-rose-600 mt-0.5">나쁨 (주의)</div>
+          </div>
+        </div>
+
+        <!-- 시간대별 기온·체감온도·강수확률 미니 SVG 그래프 -->
+        <div class="mt-4 bg-white/85 rounded-2xl p-3 border border-skycard-200/60">
+          <div class="flex items-center justify-between text-[11px] text-slate-500 mb-1.5">
+            <span class="font-semibold text-slate-700">시간대별 기온 · 체감온도 추이</span>
+            <div class="flex items-center gap-3">
+              <span class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-skycard-500 inline-block rounded"></span>기온</span>
+              <span class="flex items-center gap-1"><span class="w-2.5 h-0.5 bg-emerald-600 inline-block rounded border-b border-dashed"></span>체감</span>
+              <span class="flex items-center gap-1"><span class="w-2 h-2 bg-amber-400/60 inline-block rounded-sm"></span>일몰(17:20)</span>
+            </div>
+          </div>
+          <div id="weather-chart-container" class="w-full h-28"></div>
+        </div>
+      </div>
+
+      <!-- 오늘 활동량 요약 (포레스트 그린 테마) -->
+      <div class="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-slate-800">오늘의 활동 진행률</h2>
+            <span id="activity-mode-badge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-forest-50 text-forest-700 border border-forest-200">목표 달성 진행 중</span>
+          </div>
+
+          <div class="flex items-center gap-5 mt-4">
+            <!-- 도넛 SVG 차트 -->
+            <div class="relative w-24 h-24 shrink-0">
+              <svg class="w-24 h-24 -rotate-90" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="42" stroke="#e2e8f0" stroke-width="10" fill="none" />
+                <circle id="activity-donut-arc" cx="50" cy="50" r="42" stroke="#16a34a" stroke-width="10" fill="none"
+                  stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="131.9" class="transition-all duration-500" />
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center">
+                <span id="activity-percent" class="text-xl font-extrabold text-slate-900">50%</span>
+                <span class="text-[10px] text-slate-500">평소 대비</span>
+              </div>
+            </div>
+
+            <div class="space-y-1.5 flex-1">
+              <div class="text-xs text-slate-500">오늘 걸음 수 / 평소 평균</div>
+              <div class="text-lg font-bold text-slate-900">
+                <span id="summary-today-steps">5,500</span> <span class="text-sm font-normal text-slate-400">/ <span id="summary-avg-steps">8,000</span>보</span>
+              </div>
+              <div class="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>이동 <strong id="summary-today-km" class="text-skycard-600">3.8 km</strong></span>
+                <span class="text-slate-300">|</span>
+                <span>목표까지 <strong id="summary-remain-km" class="text-slate-800">1.7 km</strong></span>
+              </div>
+              <div class="text-xs text-slate-600 pt-0.5">
+                추가 권장 산책: <strong id="summary-rec-minutes" class="text-forest-700 text-sm">35분 내외</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="weather-advice-banner" class="mt-4 text-xs leading-relaxed bg-amber-50 border border-amber-200/80 text-amber-900 rounded-2xl p-3">
+          <!-- JS로 날씨·컨디션 한줄 가이드 주입 -->
+        </div>
+      </div>
+    </section>
+
+    <!-- 시각적 위치 · 거리 지도 및 실시간 이동 측정 섹션 -->
+    <section id="map-section" class="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div>
+          <h2 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+            <svg class="w-4 h-4 sm:w-5 sm:h-5 text-skycard-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+            실시간 위치 · 산책로 지도 및 거리 시각화
+          </h2>
+          <p id="gps-live-status" class="text-xs text-slate-500 mt-0.5">GPS 상태를 확인 중입니다. 지도에서 마커를 클릭하면 내 위치와의 직선거리·경로를 보여줍니다.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <select id="map-provider-select" aria-label="지도 스타일 선택" class="text-xs font-medium px-2.5 py-1.5 rounded-xl bg-white text-slate-700 border border-slate-200 hover:border-skycard-300 outline-none focus:ring-2 focus:ring-skycard-500/20">
+            <option value="esri_street">Esri 도로 지도 (기본)</option>
+            <option value="esri_sat">Esri 위성 사진</option>
+          </select>
+          <button id="btn-map-my-loc" class="text-xs font-medium px-3 py-1.5 rounded-xl bg-skycard-50 text-skycard-600 border border-skycard-200 hover:bg-skycard-100 transition">내 위치</button>
+          <button id="btn-map-fit-all" class="text-xs font-medium px-3 py-1.5 rounded-xl bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100 transition">전체 보기</button>
+        </div>
+      </div>
+
+      <!-- 지도 + 선택 코스 사진/거리 카드 2컬럼 -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <!-- 지도 컨테이너 -->
+        <div class="lg:col-span-8 relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 min-h-[290px] sm:min-h-[340px]">
+          <div id="walk-map" class="w-full h-[290px] sm:h-[340px]"></div>
+          <!-- 현재 지도 소스 상태 배지 -->
+          <div id="map-tile-status" class="absolute top-2.5 right-2.5 z-10 text-[10px] font-semibold px-2.5 py-1 rounded-full bg-white/90 backdrop-blur border border-slate-200/80 text-slate-600 shadow-sm pointer-events-none">Esri 도로 지도 준비 중</div>
+          <!-- 범례 배지 -->
+          <div class="absolute bottom-2.5 left-2.5 z-10 flex flex-wrap items-center gap-2 bg-white/92 backdrop-blur px-2.5 py-1.5 rounded-xl border border-slate-200/80 shadow-sm text-[10px] font-medium text-slate-700 pointer-events-none">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-500 border border-white inline-block"></span>내 위치</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-forest-600 inline-block"></span>추천 코스</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block"></span>주의/제외</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-0.5 bg-indigo-500 inline-block"></span>이동 궤적</span>
+          </div>
+        </div>
+
+        <!-- 선택 코스 시각 프리뷰 & 실시간 이동 측정 패널 -->
+        <div class="lg:col-span-4 flex flex-col gap-3">
+          <!-- 선택 코스 사진 / SVG 그래픽 & 거리 비교 -->
+          <div id="map-selected-card" class="flex-1 bg-slate-50 border border-slate-200/80 rounded-2xl overflow-hidden flex flex-col">
+            <!-- JS로 채워짐 -->
+          </div>
+
+          <!-- 실시간 GPS 이동 측정 바 -->
+          <div class="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl p-3.5 space-y-2.5 shadow-sm">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span id="track-indicator" class="w-2 h-2 rounded-full bg-slate-400"></span>
+                <span class="text-xs font-bold">실시간 이동 측정 (GPS)</span>
+              </div>
+              <span id="track-timer" class="font-mono text-xs text-slate-300">00:00</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-center bg-white/10 rounded-xl p-2">
+              <div>
+                <div class="text-[10px] text-slate-300">측정 이동 거리</div>
+                <div id="track-distance-label" class="text-sm font-extrabold text-emerald-300">0.00 km</div>
+              </div>
+              <div>
+                <div class="text-[10px] text-slate-300">추정 추가 걸음</div>
+                <div id="track-steps-label" class="text-sm font-extrabold text-sky-300">0 보</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="btn-track-toggle" class="flex-1 text-xs font-bold py-2 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition">측정 시작</button>
+              <button id="btn-track-sim" class="text-xs font-medium py-2 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition" title="실내에서도 100m 이동 궤적과 걸음 수 변화를 체험할 수 있습니다">+100m 테스트</button>
+              <button id="btn-track-apply" class="text-xs font-medium py-2 px-2.5 rounded-xl bg-sky-500/80 hover:bg-sky-500 text-white transition" title="측정된 걸음을 오늘 활동량에 반영">반영</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 거리 먼 경우 안내 배너 (조건부 표시) -->
+      <div id="far-location-notice" class="hidden text-xs bg-skycard-50 border border-skycard-200 text-skycard-900 rounded-2xl px-3.5 py-2.5">
+        현재 GPS 위치가 기본 추천 지역(의왕시)에서 멀리 떨어져 있습니다. <strong>‘산책로 추가’</strong> 버튼으로 현재 위치 주변 코스를 등록하면 내 주변 거리 기준으로 맞춤 추천됩니다.
+      </div>
+    </section>
+
+    <!-- 걸음 수 · 이동 거리 분석 대시보드 -->
+    <section id="analysis-section" class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <!-- 좌측: 보폭 · 거리 환산 및 인사이트 -->
+      <div class="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm flex flex-col justify-between space-y-4">
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <svg class="w-4 h-4 text-forest-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+              걸음 수 · 이동 거리 분석
+            </h2>
+            <span class="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">보폭 기반 계산</span>
+          </div>
+
+          <!-- 4개 핵심 지표 -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="bg-skycard-50/80 border border-skycard-200/70 rounded-2xl p-3">
+              <div class="text-[11px] text-slate-500">오늘 이동 거리</div>
+              <div id="analysis-walked-km" class="text-lg font-extrabold text-slate-900 mt-0.5">3.74 km</div>
+              <div id="analysis-walked-steps-sub" class="text-[10px] text-skycard-600 mt-0.5">5,500보 × 68cm</div>
+            </div>
+            <div class="bg-forest-50/80 border border-forest-200/70 rounded-2xl p-3">
+              <div class="text-[11px] text-slate-500">목표까지 남은 거리</div>
+              <div id="analysis-remain-km" class="text-lg font-extrabold text-forest-800 mt-0.5">1.70 km</div>
+              <div id="analysis-remain-steps-sub" class="text-[10px] text-forest-700 mt-0.5">약 2,500보 남음</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200/70 rounded-2xl p-3">
+              <div class="text-[11px] text-slate-500">추정 보행 시간</div>
+              <div id="analysis-active-min" class="text-base font-bold text-slate-800 mt-0.5">약 55분</div>
+              <div class="text-[10px] text-slate-500 mt-0.5">평균 속도 기준</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-200/70 rounded-2xl p-3">
+              <div class="text-[11px] text-slate-500">평소 7일 평균</div>
+              <div id="analysis-avg-km" class="text-base font-bold text-slate-800 mt-0.5">5.44 km</div>
+              <div id="analysis-avg-steps-sub" class="text-[10px] text-slate-500 mt-0.5">일 8,000보</div>
+            </div>
+          </div>
+
+          <!-- 보폭 설정 슬라이더 -->
+          <div class="mt-4 bg-slate-50 rounded-2xl p-3 border border-slate-200/70">
+            <div class="flex items-center justify-between text-xs mb-1.5">
+              <span class="text-slate-600 font-medium">평균 보폭 (거리 정밀 계산용)</span>
+              <span id="stride-val-label" class="font-bold text-forest-700">68 cm</span>
+            </div>
+            <input type="range" id="input-stride" min="50" max="90" step="1" value="68" class="w-full" />
+            <div class="flex items-center justify-between text-[10px] text-slate-500 mt-1.5">
+              <span>키 기준 자동 설정:</span>
+              <div class="flex items-center gap-1">
+                <button type="button" data-stride="62" class="stride-preset px-1.5 py-0.5 rounded bg-white border border-slate-200 hover:border-forest-300">150cm</button>
+                <button type="button" data-stride="66" class="stride-preset px-1.5 py-0.5 rounded bg-white border border-slate-200 hover:border-forest-300">160cm</button>
+                <button type="button" data-stride="70" class="stride-preset px-1.5 py-0.5 rounded bg-white border border-slate-200 hover:border-forest-300">170cm</button>
+                <button type="button" data-stride="75" class="stride-preset px-1.5 py-0.5 rounded bg-white border border-slate-200 hover:border-forest-300">180cm</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 코스 환산 분석 코멘트 -->
+        <div id="analysis-insight-box" class="text-xs leading-relaxed bg-forest-50 border border-forest-200/80 text-forest-900 rounded-2xl p-3.5">
+          <!-- JS로 주입 -->
+        </div>
+      </div>
+
+      <!-- 우측: 최근 7일 걸음 수 & 이동 거리 추이 SVG 차트 -->
+      <div class="lg:col-span-7 bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm flex flex-col justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">최근 7일 이동량 추이 (걸음 수 · km)</h2>
+            <p class="text-[11px] text-slate-500">오늘 막대는 상단 슬라이더·실시간 측정·산책 완료 기록과 실시간 연동됩니다.</p>
+          </div>
+          <div class="flex items-center gap-3 text-[11px] text-slate-600">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-slate-300 inline-block"></span>이전 6일</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-forest-600 inline-block"></span>오늘</span>
+            <span class="flex items-center gap-1"><span class="w-3 h-0.5 border-t-2 border-dashed border-skycard-500 inline-block"></span>평소 평균선</span>
+          </div>
+        </div>
+
+        <div id="weekly-chart-container" class="w-full h-48 sm:h-56">
+          <!-- JS로 SVG 막대 차트 렌더링 -->
+        </div>
+
+        <div id="weekly-summary-footer" class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <!-- JS로 주입 -->
+        </div>
+      </div>
+    </section>
+
+    <!-- 2컬럼 메인 대시보드 -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- 좌측 컨트롤 패널 -->
+      <aside class="lg:col-span-4 space-y-4">
+
+        <!-- 1. 날씨 시나리오 시뮬레이터 -->
+        <div class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <svg class="w-4 h-4 text-skycard-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+              날씨 시나리오 시뮬레이터
+            </h2>
+            <span class="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">시뮬레이션</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2" id="scenario-buttons">
+            <button data-scenario="current" class="scenario-btn text-left p-2.5 rounded-2xl border text-xs transition bg-forest-50 border-forest-400 text-forest-900 font-semibold">
+              <div>현재 (12/29 16시)</div>
+              <div class="text-[11px] font-normal text-slate-500 mt-0.5">2℃ · 초미세 나쁨</div>
+            </button>
+            <button data-scenario="tomorrow" class="scenario-btn text-left p-2.5 rounded-2xl border text-xs transition bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100">
+              <div>내일 낮 (12/30 12시)</div>
+              <div class="text-[11px] font-normal text-slate-500 mt-0.5">5℃ · 맑음 최적</div>
+            </button>
+            <button data-scenario="rain" class="scenario-btn text-left p-2.5 rounded-2xl border text-xs transition bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100">
+              <div>모레 눈·비 (12/31 15시)</div>
+              <div class="text-[11px] font-normal text-slate-500 mt-0.5">1℃ · 강수 60%</div>
+            </button>
+            <button data-scenario="cold" class="scenario-btn text-left p-2.5 rounded-2xl border text-xs transition bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100">
+              <div>한파·강풍 (1/1 09시)</div>
+              <div class="text-[11px] font-normal text-slate-500 mt-0.5">-12℃ · 체감 -21℃</div>
+            </button>
+          </div>
+          <button data-scenario="custom" id="btn-scenario-custom" class="scenario-btn w-full mt-2 p-2.5 rounded-2xl border text-xs transition bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 flex items-center justify-center gap-1.5">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            <span>직접 입력 (커스텀 실험)</span>
+          </button>
+
+          <!-- 커스텀 날씨 슬라이더 영역 -->
+          <div id="custom-weather-panel" class="hidden mt-4 pt-4 border-t border-slate-100 space-y-3">
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-600">기온</span>
+                <span id="custom-temp-val" class="font-bold text-slate-800">2℃</span>
+              </div>
+              <input type="range" id="custom-temp" min="-15" max="35" value="2" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-600">체감온도 보정 (바람)</span>
+                <span id="custom-wind-val" class="font-bold text-slate-800">-2℃</span>
+              </div>
+              <input type="range" id="custom-wind" min="-12" max="2" value="-2" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-600">강수확률</span>
+                <span id="custom-pop-val" class="font-bold text-slate-800">10%</span>
+              </div>
+              <input type="range" id="custom-pop" min="0" max="100" step="10" value="10" class="w-full" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-xs text-slate-600 mb-1">초미세먼지</label>
+                <select id="custom-pm25" class="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 outline-none">
+                  <option value="좋음">좋음</option>
+                  <option value="보통" selected>보통</option>
+                  <option value="나쁨">나쁨</option>
+                  <option value="매우나쁨">매우나쁨</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs text-slate-600 mb-1">출발 시각</label>
+                <select id="custom-hour" class="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 outline-none">
+                  <option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option>
+                  <option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option>
+                  <option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option>
+                  <option value="15">15:00</option><option value="16" selected>16:00</option><option value="17">17:00</option>
+                  <option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option>
+                  <option value="21">21:00</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. 활동량 & 에너지(MET) 패널 -->
+        <div class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-sm space-y-4">
+          <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <svg class="w-4 h-4 text-forest-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            활동량 및 강도 설정
+          </h2>
+
+          <!-- 오늘 걸음 수 -->
+          <div>
+            <div class="flex justify-between text-xs mb-1.5">
+              <span class="text-slate-600 font-medium">오늘 걸음 수 (현재 움직인 정도)</span>
+              <span id="today-steps-label" class="font-bold text-forest-700">5,500보</span>
+            </div>
+            <input type="range" id="input-today-steps" min="0" max="20000" step="250" value="5500" class="w-full" />
+            <div class="grid grid-cols-3 gap-1.5 mt-2">
+              <button data-steps="1500" class="step-preset-btn text-[11px] py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:bg-forest-50 hover:border-forest-300 transition">휴식 1,500</button>
+              <button data-steps="5500" class="step-preset-btn text-[11px] py-1.5 rounded-xl bg-forest-50 border border-forest-300 text-forest-800 font-medium transition">보통 5,500</button>
+              <button data-steps="10000" class="step-preset-btn text-[11px] py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:bg-forest-50 hover:border-forest-300 transition">충분 10,000</button>
+            </div>
+          </div>
+
+          <!-- 평소 평균 걸음 수 -->
+          <div>
+            <div class="flex justify-between text-xs mb-1.5">
+              <span class="text-slate-600 font-medium">평소 하루 평균 걸음 수</span>
+              <span id="avg-steps-label" class="font-bold text-slate-800">8,000보</span>
+            </div>
+            <input type="range" id="input-avg-steps" min="2000" max="15000" step="500" value="8000" class="w-full" />
+          </div>
+
+          <!-- 선호 걷기 강도 -->
+          <div>
+            <div class="text-xs text-slate-600 font-medium mb-1.5">선호 걷기 강도 (MET 기준)</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button data-met="2.8" class="met-btn text-[11px] py-2 px-1 rounded-xl border bg-slate-50 border-slate-200 text-slate-700 transition">여유롭게<br><span class="text-[10px] text-slate-400">2.8 MET</span></button>
+              <button data-met="3.5" class="met-btn text-[11px] py-2 px-1 rounded-xl border bg-forest-50 border-forest-400 text-forest-800 font-semibold transition">보통 걷기<br><span class="text-[10px] text-forest-600">3.5 MET</span></button>
+              <button data-met="4.3" class="met-btn text-[11px] py-2 px-1 rounded-xl border bg-slate-50 border-slate-200 text-slate-700 transition">빠르게<br><span class="text-[10px] text-slate-400">4.3 MET</span></button>
+            </div>
+          </div>
+
+          <!-- 체중 입력 (선택 사항 토글) -->
+          <div class="pt-3 border-t border-slate-100">
+            <div class="flex items-center justify-between">
+              <div>
+                <div class="text-xs font-medium text-slate-700">체중 입력 (선택 사항)</div>
+                <div class="text-[10px] text-slate-400">켜면 참고용 활동 에너지를 계산합니다</div>
+              </div>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" id="toggle-weight" class="sr-only peer" />
+                <div class="w-10 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-forest-600"></div>
+              </label>
+            </div>
+            <div id="weight-input-box" class="hidden mt-3 bg-slate-50 rounded-2xl p-3 border border-slate-200/70">
+              <div class="flex justify-between text-xs mb-1">
+                <span class="text-slate-600">체중 (kg)</span>
+                <span id="weight-val-label" class="font-bold text-slate-800">65 kg</span>
+              </div>
+              <input type="range" id="input-weight" min="35" max="120" value="65" class="w-full" />
+              <div class="text-[10px] text-slate-500 mt-1.5">※ MET 공식 기반 참고용 활동 에너지 추정치입니다.</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 우측 추천 결과 영역 -->
+      <div class="lg:col-span-8 space-y-4">
+        <!-- 한파·악천후 실내 대안 알림 카드 (조건부 표시) -->
+        <div id="indoor-alt-banner" class="hidden bg-rose-50 border border-rose-200 rounded-3xl p-4 shadow-sm">
+          <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </div>
+            <div>
+              <h3 class="text-sm font-bold text-rose-900">강한 한파 주의 — 실내 활동 대안 권장</h3>
+              <p class="text-xs text-rose-800 mt-1 leading-relaxed">
+                체감온도가 -10℃ 이하로 떨어져 장거리·고지대 야외 산책은 안전상 제외되었습니다. 오늘은 <strong>실내 가벼운 스트레칭(15분), 제자리 걷기, 실내 복도/계단 오르기</strong>나 해가 가장 높은 낮 시간대의 짧은 평지 걷기를 추천합니다.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 탭 전환 헤더 -->
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-2xl p-1.5 shadow-sm">
+          <div class="flex items-center gap-1.5">
+            <button id="tab-recommended" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-forest-600 text-white shadow-sm transition">
+              맞춤 추천 TOP 코스 (<span id="count-recommended">0</span>)
+            </button>
+            <button id="tab-caution" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 transition">
+              조건부 · 주의 코스 (<span id="count-caution">0</span>)
+            </button>
+          </div>
+          <span class="text-[11px] text-slate-400 px-2 hidden sm:inline">카드를 클릭하면 상세 정보와 산책 완료 기록이 열립니다</span>
+        </div>
+
+        <!-- 코스 카드 리스트 -->
+        <div id="courses-list" class="space-y-3.5">
+          <!-- JS로 렌더링 -->
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 푸터 -->
+  <footer class="mt-10 bg-white border-t border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 text-center sm:text-left flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+      <div><strong>온길</strong> — 날씨맞춤 산책 메이트 (로컬 프로토타입)</div>
+      <div>시뮬레이션 데이터 안내: 실제 기상청 실시간 조회와 다를 수 있으므로 외출 전 공식 예보와 대기질을 확인해 주세요.</div>
+    </div>
+  </footer>
+
+  <!-- 모달 1: 산책로 상세 보기 모달 -->
+  <div id="modal-detail" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/45 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200 animate-fade-up">
+      <div class="p-6" id="modal-detail-content">
+        <!-- JS로 채워짐 -->
+      </div>
+    </div>
+  </div>
+
+  <!-- 모달 2: 나만의 산책로 추가 모달 -->
+  <div id="modal-add-course" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/45 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 animate-fade-up">
+      <form id="form-add-course" class="p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-bold text-slate-900">나만의 산책로 추가</h3>
+          <button type="button" data-close="modal-add-course" class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">코스명 *</label>
+          <input type="text" id="add-name" required placeholder="예: 우리 동네 하천길" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-forest-500 focus:ring-2 focus:ring-forest-500/20" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">코스 길이 (km) *</label>
+            <input type="number" id="add-length" step="0.1" min="0.3" max="30" required value="3.0" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-forest-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">예상 시간 (분) *</label>
+            <input type="number" id="add-duration" min="10" max="360" required value="45" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-forest-500" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">난이도</label>
+            <select id="add-difficulty" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none">
+              <option value="하">하</option>
+              <option value="하~중">하~중</option>
+              <option value="중" selected>중</option>
+              <option value="중상">중상</option>
+              <option value="상">상</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">노면 유형</label>
+            <select id="add-surface" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none">
+              <option value="포장 산책로">포장 산책로</option>
+              <option value="데크길">데크길</option>
+              <option value="숲길·포장혼합">숲길·포장혼합</option>
+              <option value="산길·흙길">산길·흙길</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">간단 특징 (선택)</label>
+          <input type="text" id="add-desc" placeholder="예: 그늘이 많고 벤치가 잘 되어 있음" class="w-full text-sm bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-forest-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-700 mb-1">산책로 사진 첨부 (선택 · 브라우저 로컬 미리보기)</label>
+          <input type="file" id="add-photo" accept="image/*" class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-forest-50 file:text-forest-700 hover:file:bg-forest-100" />
+          <p id="add-coord-hint" class="text-[11px] text-slate-500 mt-1.5">등록 위치: 현재 GPS/선택 위치 좌표에 핀이 저장됩니다.</p>
+        </div>
+        <p class="text-[11px] text-slate-400">추가한 산책로는 현재 브라우저의 localStorage에 저장되며 지도와 추천 목록에 즉시 반영됩니다.</p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close="modal-add-course" class="px-4 py-2 rounded-xl text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition">취소</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-forest-600 hover:bg-forest-700 shadow-sm transition">추가하기</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 모달 3: 기상청·에어코리아 API 연동 설정 모달 -->
+  <div id="modal-api" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/45 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-slate-200 animate-fade-up">
+      <div class="p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="text-base font-bold text-slate-900">공공 API 연동 설정 (확장용)</h3>
+          <button type="button" data-close="modal-api" class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div class="text-xs text-slate-600 bg-skycard-50 border border-skycard-200 rounded-2xl p-3 leading-relaxed">
+          브라우저에서 공공데이터포털 API를 직접 호출하면 <strong>CORS 제한 및 인증키 노출 위험</strong>이 있으므로, 실제 서비스 확장 시에는 백엔드 <strong>프록시 서버 URL</strong>을 통해 연동하는 것을 권장합니다.
+        </div>
+
+        <div class="space-y-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">프록시 서버 URL (선택)</label>
+            <input type="url" id="api-proxy-url" placeholder="https://your-proxy.example.com/api/weather" class="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-forest-500 font-mono" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">기상청 단기예보 / 에어코리아 인증키 (로컬 미리보기용)</label>
+            <input type="password" id="api-key-input" placeholder="Decoding 또는 Encoding Service Key" class="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 outline-none focus:border-forest-500 font-mono" />
+          </div>
+        </div>
+
+        <!-- 자동 생성 파라미터 미리보기 -->
+        <div class="bg-slate-900 text-slate-100 rounded-2xl p-3.5">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[11px] font-semibold text-emerald-400">자동 생성된 기상청 요청 파라미터</span>
+            <button type="button" id="btn-copy-params" class="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded-lg transition">복사</button>
+          </div>
+          <pre id="api-params-preview" class="text-[11px] font-mono overflow-x-auto leading-relaxed text-slate-200"></pre>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <button type="button" id="btn-reset-storage" class="text-xs font-medium text-rose-600 hover:bg-rose-50 px-3 py-2 rounded-xl transition">저장된 로컬 기록 초기화</button>
+          <div class="flex gap-2">
+            <button type="button" data-close="modal-api" class="px-4 py-2 rounded-xl text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 transition">닫기</button>
+            <button type="button" id="btn-save-api" class="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-forest-600 hover:bg-forest-700 transition">설정 저장</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <!-- Leaflet 지도 라이브러리 JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- 메인 자바스크립트 -->
+  <script>
+    /*************************************************************************
+     * 1. 기상청 단기예보 격자 변환 (LCC 투영법) 및 거리 계산 (Haversine)
+     *************************************************************************/
+    function dfsXyConv(lat, lon) {
+      const RE = 6371.00877; // 지구 반경(km)
+      const GRID = 5.0;      // 격자 간격(km)
+      const SLAT1 = 30.0;    // 투영 위도1(degree)
+      const SLAT2 = 60.0;    // 투영 위도2(degree)
+      const OLON = 126.0;    // 기준점 경도(degree)
+      const OLAT = 38.0;     // 기준점 위도(degree)
+      const XO = 43;         // 기준점 X좌표(GRID)
+      const YO = 136;        // 기준점 Y좌표(GRID)
+
+      const DEGRAD = Math.PI / 180.0;
+      const re = RE / GRID;
+      const slat1 = SLAT1 * DEGRAD;
+      const slat2 = SLAT2 * DEGRAD;
+      const olon = OLON * DEGRAD;
+      const olat = OLAT * DEGRAD;
+
+      let sn = Math.tan(Math.PI * 0.25 + slat2 * 0.5) / Math.tan(Math.PI * 0.25 + slat1 * 0.5);
+      sn = Math.log(Math.cos(slat1) / Math.cos(slat2)) / Math.log(sn);
+      let sf = Math.tan(Math.PI * 0.25 + slat1 * 0.5);
+      sf = (Math.pow(sf, sn) * Math.cos(slat1)) / sn;
+      let ro = Math.tan(Math.PI * 0.25 + olat * 0.5);
+      ro = (re * sf) / Math.pow(ro, sn);
+
+      let ra = Math.tan(Math.PI * 0.25 + lat * DEGRAD * 0.5);
+      ra = (re * sf) / Math.pow(ra, sn);
+      let theta = lon * DEGRAD - olon;
+      if (theta > Math.PI) theta -= 2.0 * Math.PI;
+      if (theta < -Math.PI) theta += 2.0 * Math.PI;
+      theta *= sn;
+
+      const x = Math.floor(ra * Math.sin(theta) + XO + 0.5);
+      const y = Math.floor(ro - ra * Math.cos(theta) + YO + 0.5);
+      return { nx: x, ny: y };
+    }
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    /*************************************************************************
+     * 2. 기본 데이터 (위치 프리셋, 산책로 6선, 날씨 시나리오)
+     *************************************************************************/
+    const LOCATION_PRESETS = {
+      poil: { name: '경기도 의왕시 포일동', lat: 37.394, lon: 126.982 },
+      baegun: { name: '의왕시 백운호수 인근', lat: 37.376, lon: 126.999 },
+      wangsong: { name: '의왕시 왕송호수 인근', lat: 37.310, lon: 126.950 },
+      cheonggye: { name: '의왕시 청계동 인근', lat: 37.398, lon: 127.012 }
+    };
+
+    const DEFAULT_COURSES = [
+      {
+        id: 'hakui',
+        name: '학의천 산책로 (포일동 구간)',
+        category: '평지 하천변',
+        scene: 'river',
+        lengthKm: 2.0,
+        durationMin: 30,
+        durationNote: '20~35분',
+        difficulty: '하',
+        surface: '포장 산책로',
+        slopeBonus: 0.0,
+        lat: 37.3932,
+        lon: 126.9845,
+        path: [
+          [37.3968, 126.9762], [37.3948, 126.9806], [37.3932, 126.9845],
+          [37.3908, 126.9888], [37.3882, 126.9936]
+        ],
+        isHighAltitude: false,
+        isTrail: false,
+        desc: '포일동에서 바로 접근 가능한 평지 하천변 코스입니다. 가벼운 회복 산책과 일몰 전 짧은 걷기에 적합합니다.'
+      },
+      {
+        id: 'baegun',
+        name: '백운호수 둘레길',
+        category: '나무 데크 순환로',
+        scene: 'lake',
+        lengthKm: 3.0,
+        durationMin: 45,
+        durationNote: '빠름 35분 / 여유 60분',
+        difficulty: '하~중',
+        surface: '데크길',
+        slopeBonus: 0.2,
+        lat: 37.3765,
+        lon: 126.9990,
+        path: [
+          [37.3792, 126.9965], [37.3802, 127.0012], [37.3774, 127.0046],
+          [37.3738, 127.0022], [37.3732, 126.9970], [37.3762, 126.9942],
+          [37.3792, 126.9965]
+        ],
+        isHighAltitude: false,
+        isTrail: false,
+        desc: '호수 전망을 따라 조성된 순환형 나무 데크길입니다. 무리 없는 중·저강도 유산소 운동에 잘 맞습니다.'
+      },
+      {
+        id: 'wangsong',
+        name: '왕송호수 데크 산책로',
+        category: '보행자 전용 데크·코르크',
+        scene: 'lake',
+        lengthKm: 4.5,
+        durationMin: 70,
+        durationNote: '약 70분',
+        difficulty: '중 (평지 장거리)',
+        surface: '데크·코르크',
+        slopeBonus: 0.2,
+        lat: 37.3105,
+        lon: 126.9495,
+        path: [
+          [37.3168, 126.9465], [37.3165, 126.9532], [37.3095, 126.9540],
+          [37.3045, 126.9502], [37.3052, 126.9445], [37.3118, 126.9442],
+          [37.3168, 126.9465]
+        ],
+        isHighAltitude: false,
+        isTrail: false,
+        desc: '평지 장거리 걷기에 최적화된 호수 순환 코스입니다. 맑고 온화한 낮 시간대 유산소 운동에 좋습니다.'
+      },
+      {
+        id: 'cheonggye',
+        name: '청계산 맑은숲공원·청계사 길',
+        category: '메타세쿼이아·전나무 숲길',
+        scene: 'forest',
+        lengthKm: 4.5,
+        durationMin: 85,
+        durationNote: '약 85분',
+        difficulty: '중상',
+        surface: '숲길·포장혼합',
+        slopeBonus: 1.1,
+        lat: 37.4050,
+        lon: 127.0315,
+        path: [
+          [37.3995, 127.0185], [37.4022, 127.0245],
+          [37.4050, 127.0315], [37.4095, 127.0375]
+        ],
+        isHighAltitude: true,
+        isTrail: true,
+        desc: '피톤치드 가득한 메타세쿼이아·전나무 숲길 구간입니다. 완만한 오르막이 있어 운동 효과가 좋습니다.'
+      },
+      {
+        id: 'bara',
+        name: '바라산 임도',
+        category: '휴양림 임도',
+        scene: 'mountain',
+        lengthKm: 8.6,
+        durationMin: 150,
+        durationNote: '약 150분',
+        difficulty: '상',
+        surface: '임도·흙길',
+        slopeBonus: 1.6,
+        lat: 37.3610,
+        lon: 127.0180,
+        path: [
+          [37.3690, 127.0110], [37.3652, 127.0155], [37.3610, 127.0180],
+          [37.3568, 127.0228], [37.3528, 127.0195]
+        ],
+        isHighAltitude: true,
+        isTrail: true,
+        desc: '자연휴양림을 따라 이어지는 장거리 임도 코스입니다. 체력과 시간이 넉넉하고 대기질이 양호한 날 추천합니다.'
+      },
+      {
+        id: 'morak',
+        name: '모락산 둘레길',
+        category: '산악 둘레길 (높이 385m)',
+        scene: 'mountain',
+        lengthKm: 11.6,
+        durationMin: 180,
+        durationNote: '약 11.6~14.5km 구간 / 약 180분',
+        difficulty: '상',
+        surface: '산길·흙길',
+        slopeBonus: 2.0,
+        lat: 37.3650,
+        lon: 126.9680,
+        path: [
+          [37.3720, 126.9640], [37.3712, 126.9735], [37.3645, 126.9765],
+          [37.3585, 126.9715], [37.3590, 126.9618], [37.3665, 126.9595],
+          [37.3720, 126.9640]
+        ],
+        isHighAltitude: true,
+        isTrail: true,
+        desc: '고도 변화가 있는 대표적인 산악 둘레길입니다. 비·눈이나 강한 한파, 일몰 전후에는 피하는 것이 안전합니다.'
+      }
+    ];
+
+    const SCENARIOS = {
+      current: {
+        id: 'current',
+        label: '2026-12-29(화) 16:00 기준',
+        sky: '맑음',
+        temp: 2,
+        feels: 0,
+        pop: 0,
+        pm10: '보통 (34㎍/㎥)',
+        pm25Level: '나쁨',
+        pm25Label: '나쁨 (참고치·주의)',
+        startHour: 16,
+        sunsetHour: 17.33, // 약 17:20
+        hourly: [
+          { h: 15, t: 2, f: 0, p: 0 },
+          { h: 16, t: 2, f: 0, p: 0 },
+          { h: 17, t: 1, f: 0, p: 0 },
+          { h: 18, t: 0, f: 0, p: 0 },
+          { h: 19, t: 0, f: -1, p: 0 },
+          { h: 20, t: -1, f: -2, p: 0 },
+          { h: 21, t: -1, f: -2, p: 0 }
+        ],
+        advice: '일몰(17:20)이 임박했고 초미세먼지(PM2.5)가 참고치 기준 나쁨 수준입니다. 장거리 산행보다는 짧은 평지 산책과 마스크 착용을 권장합니다.'
+      },
+      tomorrow: {
+        id: 'tomorrow',
+        label: '2026-12-30(수) 12:00 기준',
+        sky: '맑음 · 온화',
+        temp: 5,
+        feels: 4,
+        pop: 10,
+        pm10: '보통 (32㎍/㎥)',
+        pm25Level: '보통',
+        pm25Label: '보통',
+        startHour: 12,
+        sunsetHour: 17.33,
+        hourly: [
+          { h: 11, t: 3, f: 2, p: 10 },
+          { h: 12, t: 5, f: 4, p: 10 },
+          { h: 13, t: 6, f: 5, p: 10 },
+          { h: 14, t: 6, f: 5, p: 10 },
+          { h: 15, t: 5, f: 4, p: 10 },
+          { h: 16, t: 3, f: 2, p: 10 },
+          { h: 17, t: 2, f: 0, p: 10 }
+        ],
+        advice: '기온이 온화하고 대기질도 보통으로 산책하기 가장 좋은 시간대입니다. 둘레길이나 호수 순환 코스를 여유롭게 걸어보세요.'
+      },
+      rain: {
+        id: 'rain',
+        label: '2026-12-31(목) 15:00 기준',
+        sky: '눈 · 비 예보',
+        temp: 1,
+        feels: -2,
+        pop: 60,
+        pm10: '좋음 (22㎍/㎥)',
+        pm25Level: '보통',
+        pm25Label: '보통',
+        startHour: 15,
+        sunsetHour: 17.35,
+        hourly: [
+          { h: 14, t: 2, f: -1, p: 50 },
+          { h: 15, t: 1, f: -2, p: 60 },
+          { h: 16, t: 0, f: -3, p: 60 },
+          { h: 17, t: 0, f: -4, p: 60 },
+          { h: 18, t: -1, f: -4, p: 50 },
+          { h: 19, t: -1, f: -5, p: 40 },
+          { h: 20, t: -2, f: -5, p: 30 }
+        ],
+        advice: '강수확률 60%(눈·비)로 미끄럼 위험이 높습니다. 산길·임도·흙길 코스는 자동 제외되었으며, 포장된 짧은 평지 코스만 주의해서 이용하세요.'
+      },
+      cold: {
+        id: 'cold',
+        label: '2027-01-01(금) 09:00 기준',
+        sky: '한파 · 강풍',
+        temp: -12,
+        feels: -21,
+        pop: 0,
+        pm10: '좋음 (18㎍/㎥)',
+        pm25Level: '좋음',
+        pm25Label: '좋음',
+        startHour: 9,
+        sunsetHour: 17.37,
+        hourly: [
+          { h: 8, t: -13, f: -22, p: 0 },
+          { h: 9, t: -12, f: -21, p: 0 },
+          { h: 10, t: -10, f: -18, p: 0 },
+          { h: 11, t: -8, f: -15, p: 0 },
+          { h: 12, t: -6, f: -13, p: 0 },
+          { h: 13, t: -5, f: -12, p: 0 },
+          { h: 14, t: -5, f: -12, p: 0 }
+        ],
+        advice: '체감온도 -21℃의 강한 한파입니다. 장거리·고지대 코스를 숨기고 짧은 평지 및 실내 활동 대안 모드로 전환했습니다.'
+      }
+    };
+
+    /*************************************************************************
+     * 3. 상태 관리 (localStorage 연동)
+     *************************************************************************/
+    const STORAGE_KEY_STEPS = 'ongil_today_steps';
+    const STORAGE_KEY_CUSTOM_COURSES = 'ongil_custom_courses';
+    const STORAGE_KEY_API = 'ongil_api_config';
+    const STORAGE_KEY_STRIDE = 'ongil_stride_cm';
+    const STORAGE_KEY_HISTORY = 'ongil_weekly_history';
+
+    function safeReadJson(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function safeWriteStorage(key, val) {
+      try {
+        localStorage.setItem(key, typeof val === 'string' ? val : JSON.stringify(val));
+      } catch (e) {
+        // 저장소 제한 환경 무시
+      }
+    }
+
+    function buildDefaultWeeklyHistory() {
+      const days = ['수', '목', '금', '토', '일', '월'];
+      const sampleSteps = [7200, 8450, 6100, 10400, 9200, 6800];
+      return days.map((label, i) => ({ label, steps: sampleSteps[i] }));
+    }
+
+    const state = {
+      location: { ...LOCATION_PRESETS.poil },
+      isRealGps: false,
+      gpsStatus: 'idle', // 'idle' | 'locating' | 'active' | 'denied' | 'unsupported'
+      gpsAccuracy: null,
+      scenarioId: 'current',
+      customWeather: { temp: 2, windOffset: -2, pop: 10, pm25Level: '보통', startHour: 16 },
+      todaySteps: parseInt(safeReadJson(STORAGE_KEY_STEPS, '5500'), 10) || 5500,
+      avgSteps: 8000,
+      strideCm: parseInt(safeReadJson(STORAGE_KEY_STRIDE, '68'), 10) || 68,
+      met: 3.5,
+      useWeight: false,
+      weightKg: 65,
+      activeTab: 'recommended', // 'recommended' | 'caution'
+      customCourses: safeReadJson(STORAGE_KEY_CUSTOM_COURSES, []),
+      selectedCourseId: null,
+      selectedMapCourseId: 'hakui',
+      mapProvider: 'esri_street', // 'esri_street' | 'esri_sat'
+      tileErrorCount: 0,
+      coursePhotos: {}, // 세션 전용 로컬 사진 ObjectURL ({ courseId: blobUrl })
+      weeklyHistory: safeReadJson(STORAGE_KEY_HISTORY, buildDefaultWeeklyHistory()),
+      // 실시간 이동 측정 상태
+      isTracking: false,
+      watchId: null,
+      trackPoints: [],
+      trackDistanceM: 0,
+      trackStartTime: null,
+      trackTimerId: null
+    };
+
+    // Leaflet 지도 인스턴스 참조
+    let leafletMap = null;
+    let mapLayers = {
+      baseTile: null,
+      userMarker: null,
+      accuracyCircle: null,
+      courseMarkers: null,
+      coursePaths: null,
+      connectorLine: null,
+      trackLine: null
+    };
+
+    // Esri 지도 전용 타일 제공자
+    const MAP_TILE_PROVIDERS = {
+      esri_street: {
+        label: 'Esri 도로 지도',
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+        options: {
+          maxZoom: 19,
+          attribution: 'Tiles &copy; Esri'
+        }
+      },
+      esri_sat: {
+        label: 'Esri 위성 사진',
+        url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        options: {
+          maxZoom: 19,
+          attribution: 'Tiles &copy; Esri &mdash; Maxar, Earthstar Geographics'
+        }
+      }
+    };
+
+    /*************************************************************************
+     * 4. 유틸리티 및 산책로 시각 그래픽(사진/SVG) · 현재 날씨 계산
+     *************************************************************************/
+    function stepsToKm(steps) {
+      return (steps * (state.strideCm / 100)) / 1000;
+    }
+
+    function kmToSteps(km) {
+      return Math.round((km * 1000) / (state.strideCm / 100));
+    }
+
+    /**
+     * 코스 유형과 현재 날씨에 맞춰 반응형 SVG 풍경 일러스트를 생성합니다.
+     * 사용자가 사진을 첨부한 경우 해당 로컬 미리보기 이미지(ObjectURL)를 우선 표시합니다.
+     */
+    function getTrailVisualHtml(course, weather, heightClass = 'h-24') {
+      const attachedUrl = state.coursePhotos[course.id];
+      const fallbackSvg = buildTrailSvg(course, weather);
+      if (attachedUrl) {
+        return `
+          <div class="relative w-full ${heightClass} overflow-hidden bg-slate-200">
+            <img src="${attachedUrl}" alt="${course.name} 사진" class="w-full h-full object-cover" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" />
+            <div class="w-full h-full hidden">${fallbackSvg}</div>
+            <span class="absolute top-2 left-2 text-[10px] font-bold bg-slate-900/70 text-white px-2 py-0.5 rounded-full backdrop-blur">첨부 사진</span>
+          </div>
+        `;
+      }
+      return `<div class="relative w-full ${heightClass} overflow-hidden">${fallbackSvg}</div>`;
+    }
+
+    function buildTrailSvg(course, weather) {
+      const scene = course.scene || (course.surface && course.surface.includes('산길') ? 'mountain' : course.surface && course.surface.includes('숲') ? 'forest' : course.surface && course.surface.includes('데크') ? 'lake' : 'river');
+      const isRain = weather.pop >= 50;
+      const isCold = weather.feels <= -10;
+      const isSunset = weather.startHour >= 16 && weather.startHour < 18.5 && !isRain && !isCold;
+      const isNight = weather.startHour >= 18.5;
+
+      let skyTop = '#bae6fd', skyBot = '#f0f9ff', sunColor = '#fde047';
+      if (isNight) { skyTop = '#0f172a'; skyBot = '#334155'; sunColor = '#f1f5f9'; }
+      else if (isSunset) { skyTop = '#7c9ed9'; skyBot = '#fdba74'; sunColor = '#fb923c'; }
+      else if (isCold) { skyTop = '#cbd5e1'; skyBot = '#e0f2fe'; sunColor = '#e2e8f0'; }
+      else if (isRain) { skyTop = '#64748b'; skyBot = '#cbd5e1'; sunColor = '#94a3b8'; }
+
+      const uid = `sc_${course.id}_${Math.floor(Math.random() * 10000)}`;
+      const weatherOverlay = isRain
+        ? `<g stroke="#e0f2fe" stroke-width="1.2" opacity="0.75">
+             <line x1="40" y1="15" x2="34" y2="32"/><line x1="90" y1="8" x2="84" y2="25"/>
+             <line x1="150" y1="20" x2="144" y2="37"/><line x1="210" y1="10" x2="204" y2="28"/>
+             <line x1="260" y1="22" x2="254" y2="40"/>
+           </g>`
+        : isCold
+        ? `<g fill="#ffffff" opacity="0.85"><circle cx="48" cy="24" r="2"/><circle cx="110" cy="18" r="1.5"/><circle cx="185" cy="30" r="2"/><circle cx="250" cy="16" r="1.6"/></g>`
+        : '';
+
+      let landscape = '';
+      if (scene === 'lake') {
+        const water = isNight ? '#1e3a5f' : isSunset ? '#60a5fa' : '#38bdf8';
+        landscape = `
+          <path d="M0,76 Q65,42 135,70 T300,66 L300,120 L0,120 Z" fill="${isCold ? '#94a3b8' : '#166534'}" opacity="0.82"/>
+          <rect x="0" y="76" width="300" height="44" fill="${water}" opacity="0.85"/>
+          <path d="M20,90 H110 M140,98 H260 M60,108 H190" stroke="#ffffff" stroke-width="1.5" opacity="0.45"/>
+          <path d="M0,120 L55,82 L300,88 L300,120 Z" fill="#92400e" opacity="0.9"/>
+          <path d="M55,82 L300,88 M36,96 L300,102 M16,110 L300,115" stroke="#d97706" stroke-width="1" opacity="0.7"/>
+        `;
+      } else if (scene === 'forest') {
+        landscape = `
+          <path d="M0,88 Q90,56 190,82 T300,76 L300,120 L0,120 Z" fill="#14532d"/>
+          <g fill="#15803d">
+            <polygon points="40,94 58,36 76,94"/><polygon points="88,96 108,28 128,96"/>
+            <polygon points="186,96 206,32 226,96"/><polygon points="236,92 254,42 272,92"/>
+          </g>
+          <path d="M135,120 Q148,92 156,74 Q166,92 192,120 Z" fill="#d6d3d1"/>
+        `;
+      } else if (scene === 'mountain') {
+        landscape = `
+          <path d="M0,92 L68,42 L132,78 L208,28 L300,84 L300,120 L0,120 Z" fill="${isCold ? '#64748b' : '#166534'}"/>
+          ${isCold ? '<path d="M208,28 L184,54 L208,48 L226,56 Z M68,42 L50,58 L68,54 L84,60 Z" fill="#f8fafc" opacity="0.9"/>' : ''}
+          <path d="M0,104 L95,70 L185,96 L270,68 L300,84 L300,120 L0,120 Z" fill="#15803d" opacity="0.88"/>
+          <path d="M90,120 Q150,94 210,120" stroke="#fef3c7" stroke-width="5" fill="none" stroke-dasharray="6,4" opacity="0.85"/>
+        `;
+      } else {
+        // river (하천변)
+        landscape = `
+          <path d="M0,84 Q120,60 300,86 L300,120 L0,120 Z" fill="#22c55e" opacity="0.72"/>
+          <path d="M0,120 Q120,88 180,84 Q240,80 300,96 L300,120 Z" fill="#38bdf8" opacity="0.88"/>
+          <path d="M0,98 Q85,84 150,120 L0,120 Z" fill="#e2e8f0"/>
+          <g fill="#15803d">
+            <circle cx="48" cy="70" r="14"/><circle cx="64" cy="74" r="10"/>
+            <circle cx="242" cy="68" r="16"/><circle cx="262" cy="74" r="11"/>
+          </g>
+        `;
+      }
+
+      return `
+        <svg viewBox="0 0 300 120" preserveAspectRatio="xMidYMid slice" class="w-full h-full block">
+          <defs>
+            <linearGradient id="${uid}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="${skyTop}"/>
+              <stop offset="100%" stop-color="${skyBot}"/>
+            </linearGradient>
+          </defs>
+          <rect width="300" height="120" fill="url(#${uid})"/>
+          ${!isRain ? `<circle cx="238" cy="34" r="14" fill="${sunColor}" opacity="0.9"/>` : ''}
+          ${landscape}
+          ${weatherOverlay}
+        </svg>
+      `;
+    }
+
+    /**
+     * 페이지 로드시 GPS를 자동 감지하고, 성공 시 즉시 위치와 추천 목록을 갱신합니다.
+     */
+    function detectUserGps(isAuto = false) {
+      const dot = document.getElementById('gps-status-dot');
+      const label = document.getElementById('gps-btn-label');
+      const accBadge = document.getElementById('header-gps-accuracy');
+      const liveText = document.getElementById('gps-live-status');
+
+      if (!navigator.geolocation) {
+        state.gpsStatus = 'unsupported';
+        dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        label.textContent = 'GPS 미지원';
+        accBadge.textContent = '기본 위치(포일동)';
+        liveText.textContent = '이 브라우저는 GPS를 지원하지 않아 기본 위치(의왕시 포일동)를 기준으로 표시합니다.';
+        return;
+      }
+
+      state.gpsStatus = 'locating';
+      dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping';
+      label.textContent = '위치 찾는 중...';
+      liveText.textContent = '현재 GPS 위치를 자동으로 확인하고 있습니다...';
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          const acc = Math.round(pos.coords.accuracy || 0);
+          state.isRealGps = true;
+          state.gpsStatus = 'active';
+          state.gpsAccuracy = acc;
+          const grid = dfsXyConv(lat, lon);
+          state.location = {
+            name: `내 GPS 위치 (${lat.toFixed(4)}, ${lon.toFixed(4)})`,
+            lat,
+            lon
+          };
+
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          label.textContent = 'GPS 연결됨';
+          accBadge.textContent = `GPS ±${acc}m`;
+          accBadge.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+          liveText.textContent = `현재 위치를 자동으로 감지했습니다 (기상청 격자 ${grid.nx}, ${grid.ny} · 정확도 ±${acc}m).`;
+
+          if (!isAuto) showToast(`현재 위치 감지 완료! 격자 (${grid.nx}, ${grid.ny})`, 'success');
+          else showToast('GPS로 현재 위치를 자동으로 확인해 추천을 갱신했습니다.', 'success');
+
+          renderAll();
+          focusUserOnMap();
+        },
+        (err) => {
+          state.gpsStatus = 'denied';
+          dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+          label.textContent = 'GPS 재시도';
+          accBadge.textContent = '기본 위치(포일동)';
+          accBadge.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200';
+          const reason = err && err.code === 1 ? '위치 권한이 허용되지 않아' : '위치를 확인할 수 없어';
+          liveText.textContent = `${reason} 의왕시 포일동 기본 좌표로 표시 중입니다. 상단 ‘GPS 재시도’ 또는 지역 프리셋을 선택해 주세요.`;
+          if (!isAuto) showToast(`${reason} 기본 위치(포일동)를 유지합니다.`, 'warn');
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+      );
+    }
+
+    /**
+     * 실시간 이동 측정 (GPS watchPosition + 시뮬레이션 보조)
+     */
+    function toggleLiveTracking() {
+      if (state.isTracking) {
+        stopLiveTracking();
+      } else {
+        startLiveTracking();
+      }
+    }
+
+    function startLiveTracking() {
+      state.isTracking = true;
+      state.trackStartTime = Date.now();
+      if (state.trackPoints.length === 0) {
+        state.trackPoints = [[state.location.lat, state.location.lon]];
+      }
+      document.getElementById('btn-track-toggle').textContent = '측정 정지';
+      document.getElementById('btn-track-toggle').className = 'flex-1 text-xs font-bold py-2 px-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white transition';
+      document.getElementById('track-indicator').className = 'w-2 h-2 rounded-full bg-emerald-400 animate-ping';
+
+      state.trackTimerId = setInterval(updateTrackUi, 1000);
+
+      if (navigator.geolocation) {
+        try {
+          state.watchId = navigator.geolocation.watchPosition(
+            (pos) => {
+              const lat = pos.coords.latitude;
+              const lon = pos.coords.longitude;
+              const last = state.trackPoints[state.trackPoints.length - 1];
+              const deltaKm = haversineKm(last[0], last[1], lat, lon);
+              const deltaM = deltaKm * 1000;
+              // 3m 이상 이동 시에만 노이즈 필터링 후 누적
+              if (deltaM >= 3) {
+                state.trackDistanceM += deltaM;
+                state.trackPoints.push([lat, lon]);
+                state.location = { name: `이동 측정 중 (${lat.toFixed(4)}, ${lon.toFixed(4)})`, lat, lon };
+                state.isRealGps = true;
+                state.gpsAccuracy = Math.round(pos.coords.accuracy || 0);
+                updateMap();
+                updateTrackUi();
+              }
+            },
+            () => {
+              // 실내·권한 거부 시 '+100m 테스트' 버튼으로 시연 가능
+            },
+            { enableHighAccuracy: true, maximumAge: 3000 }
+          );
+        } catch (e) {
+          // 무시
+        }
+      }
+      showToast('실시간 이동 측정을 시작했습니다. 실내에서는 +100m 테스트를 눌러보세요.', 'success');
+      updateTrackUi();
+    }
+
+    function stopLiveTracking() {
+      state.isTracking = false;
+      if (state.watchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(state.watchId);
+        state.watchId = null;
+      }
+      if (state.trackTimerId) {
+        clearInterval(state.trackTimerId);
+        state.trackTimerId = null;
+      }
+      document.getElementById('btn-track-toggle').textContent = '측정 시작';
+      document.getElementById('btn-track-toggle').className = 'flex-1 text-xs font-bold py-2 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition';
+      document.getElementById('track-indicator').className = 'w-2 h-2 rounded-full bg-slate-400';
+      showToast('실시간 이동 측정이 일시정지되었습니다. ‘반영’ 버튼으로 오늘 걸음에 추가하세요.');
+    }
+
+    function simulateMoveStep() {
+      if (state.trackPoints.length === 0) {
+        state.trackPoints = [[state.location.lat, state.location.lon]];
+      }
+      const last = state.trackPoints[state.trackPoints.length - 1];
+      // 약 100m 동남쪽(하천변 방향)으로 이동 시뮬레이션
+      const dLat = -0.00055 + (Math.random() - 0.5) * 0.0002;
+      const dLon = 0.00085 + (Math.random() - 0.5) * 0.0002;
+      const nextLat = last[0] + dLat;
+      const nextLon = last[1] + dLon;
+      const deltaM = haversineKm(last[0], last[1], nextLat, nextLon) * 1000;
+      state.trackDistanceM += deltaM;
+      state.trackPoints.push([nextLat, nextLon]);
+      state.location = { ...state.location, lat: nextLat, lon: nextLon };
+      if (!state.trackStartTime) state.trackStartTime = Date.now();
+      updateTrackUi();
+      renderAll();
+      showToast(`+약 ${Math.round(deltaM)}m 이동 궤적 추가됨`);
+    }
+
+    function updateTrackUi() {
+      const km = state.trackDistanceM / 1000;
+      const steps = kmToSteps(km);
+      document.getElementById('track-distance-label').textContent = `${km.toFixed(2)} km`;
+      document.getElementById('track-steps-label').textContent = `${steps.toLocaleString()} 보`;
+      if (state.trackStartTime) {
+        const sec = Math.floor((Date.now() - state.trackStartTime) / 1000);
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        document.getElementById('track-timer').textContent = `${mm}:${ss}`;
+      }
+    }
+
+    function applyTrackedWalk() {
+      const km = state.trackDistanceM / 1000;
+      const steps = kmToSteps(km);
+      if (steps <= 0) {
+        showToast('먼저 측정을 시작하거나 +100m 테스트로 이동 거리를 쌓아 주세요.', 'warn');
+        return;
+      }
+      state.todaySteps = Math.min(25000, state.todaySteps + steps);
+      safeWriteStorage(STORAGE_KEY_STEPS, String(state.todaySteps));
+      document.getElementById('input-today-steps').value = Math.min(20000, state.todaySteps);
+      document.getElementById('today-steps-label').textContent = `${state.todaySteps.toLocaleString()}보`;
+      // 측정 초기화
+      if (state.isTracking) stopLiveTracking();
+      state.trackDistanceM = 0;
+      state.trackPoints = [];
+      state.trackStartTime = null;
+      document.getElementById('track-timer').textContent = '00:00';
+      updateTrackUi();
+      showToast(`이동 거리 ${km.toFixed(2)}km (+${steps.toLocaleString()}보)가 오늘 기록에 반영되었습니다!`, 'success');
+      renderAll();
+    }
+
+    /*************************************************************************
+     * 5. 지도 시각화 (Esri 도로 지도 및 위성 사진 전용)
+     *************************************************************************/
+    function updateMapStatusBadge(text, tone = 'loading') {
+      const badge = document.getElementById('map-tile-status');
+      if (!badge) return;
+      badge.textContent = text;
+      const base = 'absolute top-2.5 right-2.5 z-10 text-[10px] font-semibold px-2.5 py-1 rounded-full backdrop-blur border shadow-sm pointer-events-none';
+      if (tone === 'ok') {
+        badge.className = `${base} bg-emerald-50/95 border-emerald-200 text-emerald-800`;
+      } else {
+        badge.className = `${base} bg-white/90 border-slate-200/80 text-slate-600`;
+      }
+    }
+
+    function attachBaseTileLayer(providerKey) {
+      if (!leafletMap || !MAP_TILE_PROVIDERS[providerKey]) return;
+      if (mapLayers.baseTile) {
+        leafletMap.removeLayer(mapLayers.baseTile);
+        mapLayers.baseTile = null;
+      }
+      const cfg = MAP_TILE_PROVIDERS[providerKey];
+      const layer = L.tileLayer(cfg.url, cfg.options);
+
+      layer.on('load', () => {
+        if (state.mapProvider === providerKey) {
+          updateMapStatusBadge(`${cfg.label} 연결됨`, 'ok');
+        }
+      });
+
+      layer.addTo(leafletMap);
+      mapLayers.baseTile = layer;
+      updateMapStatusBadge(`${cfg.label} 불러오는 중...`, 'loading');
+    }
+
+    function setMapProvider(providerKey, isManual = true) {
+      if (!MAP_TILE_PROVIDERS[providerKey]) return;
+      state.mapProvider = providerKey;
+      const sel = document.getElementById('map-provider-select');
+      if (sel) sel.value = providerKey;
+
+      const wasCreated = Boolean(leafletMap);
+      initMapIfNeeded();
+      if (wasCreated && leafletMap) {
+        attachBaseTileLayer(providerKey);
+      }
+      updateMap();
+      if (isManual) {
+        showToast(`${MAP_TILE_PROVIDERS[providerKey].label}로 전환했습니다.`);
+      }
+    }
+
+    function initMapIfNeeded() {
+      if (leafletMap) return;
+      try {
+        leafletMap = L.map('walk-map', { zoomControl: true }).setView([state.location.lat, state.location.lon], 13);
+        attachBaseTileLayer(state.mapProvider);
+
+        mapLayers.coursePaths = L.layerGroup().addTo(leafletMap);
+        mapLayers.courseMarkers = L.layerGroup().addTo(leafletMap);
+        mapLayers.connectorLine = L.layerGroup().addTo(leafletMap);
+        mapLayers.trackLine = L.layerGroup().addTo(leafletMap);
+      } catch (e) {
+        // 무시
+      }
+    }
+
+    function focusUserOnMap() {
+      if (leafletMap) {
+        leafletMap.setView([state.location.lat, state.location.lon], 14, { animate: true });
+      }
+    }
+
+    function fitAllOnMap() {
+      const { recommended, cautionList } = evaluateCourses();
+      const all = [...recommended, ...cautionList];
+      if (leafletMap && all.length > 0) {
+        const pts = [[state.location.lat, state.location.lon]];
+        all.forEach((c) => {
+          if (typeof c.lat === 'number' && typeof c.lon === 'number') pts.push([c.lat, c.lon]);
+        });
+        const bounds = L.latLngBounds(pts);
+        leafletMap.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+      }
+    }
+
+    function focusCourseOnMap(courseId) {
+      state.selectedMapCourseId = courseId;
+      const { recommended, cautionList } = evaluateCourses();
+      const course = [...recommended, ...cautionList].find((c) => c.id === courseId);
+      if (!course) return;
+
+      renderMapSelectedCard(course, getActiveWeather());
+      updateMap();
+
+      if (leafletMap && typeof course.lat === 'number') {
+        const bounds = L.latLngBounds([
+          [state.location.lat, state.location.lon],
+          [course.lat, course.lon]
+        ]);
+        leafletMap.fitBounds(bounds, { padding: [48, 48], maxZoom: 14 });
+      }
+
+      document.getElementById('map-section').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function updateMap() {
+      const { recommended, cautionList, weather } = evaluateCourses();
+      const all = [...recommended, ...cautionList];
+      let selected = all.find((c) => c.id === state.selectedMapCourseId);
+      if (!selected && all.length > 0) {
+        selected = all[0];
+        state.selectedMapCourseId = selected.id;
+      }
+
+      // 기본 지역에서 15km 이상 떨어지면 안내 배너 표시
+      const distFromPoil = haversineKm(state.location.lat, state.location.lon, LOCATION_PRESETS.poil.lat, LOCATION_PRESETS.poil.lon);
+      document.getElementById('far-location-notice').classList.toggle('hidden', distFromPoil < 15);
+
+      // 선택 코스 미리보기 카드 갱신
+      if (selected) renderMapSelectedCard(selected, weather);
+
+      initMapIfNeeded();
+      if (!leafletMap) return;
+
+      // 내 위치 마커 & 정확도 원 갱신
+      if (mapLayers.userMarker) leafletMap.removeLayer(mapLayers.userMarker);
+      if (mapLayers.accuracyCircle) leafletMap.removeLayer(mapLayers.accuracyCircle);
+
+      const userIcon = L.divIcon({
+        className: 'custom-gps-icon',
+        html: '<div class="gps-pulse-dot"></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      });
+      mapLayers.userMarker = L.marker([state.location.lat, state.location.lon], { icon: userIcon, zIndexOffset: 1000 })
+        .bindPopup(`<div class="text-xs"><strong>현재 위치</strong><br>${state.location.name}</div>`)
+        .addTo(leafletMap);
+
+      if (state.gpsAccuracy && state.gpsAccuracy > 0) {
+        mapLayers.accuracyCircle = L.circle([state.location.lat, state.location.lon], {
+          radius: Math.min(state.gpsAccuracy, 800),
+          color: '#0284c7',
+          fillColor: '#38bdf8',
+          fillOpacity: 0.14,
+          weight: 1
+        }).addTo(leafletMap);
+      }
+
+      // 코스 마커 & 경로 선 갱신
+      mapLayers.courseMarkers.clearLayers();
+      mapLayers.coursePaths.clearLayers();
+      mapLayers.connectorLine.clearLayers();
+      mapLayers.trackLine.clearLayers();
+
+      all.forEach((c) => {
+        if (typeof c.lat !== 'number' || typeof c.lon !== 'number') return;
+        const isSel = selected && c.id === selected.id;
+        const color = c.excluded ? '#e11d48' : isSel ? '#0284c7' : '#16a34a';
+
+        if (c.path && c.path.length > 1) {
+          L.polyline(c.path, {
+            color,
+            weight: isSel ? 5 : 3,
+            opacity: isSel ? 0.9 : 0.45,
+            lineCap: 'round'
+          }).addTo(mapLayers.coursePaths);
+        }
+
+        const marker = L.circleMarker([c.lat, c.lon], {
+          radius: isSel ? 10 : 7,
+          fillColor: color,
+          color: '#ffffff',
+          weight: 2.5,
+          fillOpacity: 0.95
+        })
+          .bindPopup(`
+            <div class="text-xs space-y-1 min-w-[160px]">
+              <div class="font-bold text-slate-900">${c.name}</div>
+              <div class="text-slate-600">내 위치에서 약 <strong>${c.distKm.toFixed(1)} km</strong> · 코스 ${c.lengthKm.toFixed(1)} km</div>
+              <div class="text-emerald-700 font-semibold">${c.excluded ? '주의/제외' : `적합도 ${c.totalScore}점`} · 예상 ${c.durationMin}분</div>
+            </div>
+          `)
+          .on('click', () => {
+            state.selectedMapCourseId = c.id;
+            renderMapSelectedCard(c, weather);
+            updateMap();
+          });
+        marker.addTo(mapLayers.courseMarkers);
+      });
+
+      // 내 위치 ↔ 선택 코스 직선 연결선 & 거리 라벨
+      if (selected && typeof selected.lat === 'number' && typeof selected.lon === 'number') {
+        const linePts = [[state.location.lat, state.location.lon], [selected.lat, selected.lon]];
+        L.polyline(linePts, {
+          color: '#0f172a',
+          weight: 2,
+          dashArray: '6, 6',
+          opacity: 0.75
+        }).addTo(mapLayers.connectorLine);
+
+        const midLat = (state.location.lat + selected.lat) / 2;
+        const midLon = (state.location.lon + selected.lon) / 2;
+        L.tooltip({ permanent: true, direction: 'center', className: 'distance-label' })
+          .setLatLng([midLat, midLon])
+          .setContent(`직선 ${selected.distKm.toFixed(1)} km`)
+          .addTo(mapLayers.connectorLine);
+      }
+
+      // 실시간 이동 궤적 폴리라인
+      if (state.trackPoints.length > 1) {
+        L.polyline(state.trackPoints, {
+          color: '#6366f1',
+          weight: 4,
+          opacity: 0.9
+        }).addTo(mapLayers.trackLine);
+      }
+    }
+
+    function renderMapSelectedCard(course, weather) {
+      const card = document.getElementById('map-selected-card');
+      const totalWalkSteps = kmToSteps(course.lengthKm);
+      const naverQuery = encodeURIComponent(course.name);
+      const kakaoUrl = (typeof course.lat === 'number' && typeof course.lon === 'number')
+        ? `https://map.kakao.com/link/to/${naverQuery},${course.lat},${course.lon}`
+        : `https://map.kakao.com/link/search/${naverQuery}`;
+      card.innerHTML = `
+        ${getTrailVisualHtml(course, weather, 'h-32')}
+        <div class="p-3.5 flex-1 flex flex-col justify-between gap-2">
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${course.excluded ? 'bg-rose-100 text-rose-700' : 'bg-forest-100 text-forest-800'}">
+                ${course.excluded ? '주의/제외' : `적합도 ${course.totalScore}점`}
+              </span>
+              <span class="text-[11px] font-bold text-skycard-600">직선 ${course.distKm.toFixed(1)} km</span>
+            </div>
+            <h3 class="text-sm font-bold text-slate-900 mt-1.5 leading-snug">${course.name}</h3>
+            <p class="text-[11px] text-slate-500 mt-0.5">코스 ${course.lengthKm.toFixed(1)} km · 약 ${course.durationMin}분 · 추정 ${totalWalkSteps.toLocaleString()}보</p>
+          </div>
+          <div class="flex items-center gap-1.5 pt-1">
+            <button type="button" id="btn-map-card-detail" class="flex-1 text-xs font-semibold py-2 rounded-xl bg-forest-600 hover:bg-forest-700 text-white transition">상세 · 완료 기록</button>
+            <label class="text-xs font-medium py-2 px-2.5 rounded-xl bg-white border border-slate-200 hover:border-forest-300 text-slate-700 cursor-pointer transition" title="이 산책로의 실제 사진을 첨부해 미리보기">
+              사진 첨부
+              <input type="file" accept="image/*" id="map-card-photo-input" class="hidden" />
+            </label>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <a href="https://map.naver.com/v5/search/${naverQuery}" target="_blank" rel="noopener noreferrer" class="flex-1 text-center text-[11px] font-semibold py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition">네이버지도 열기</a>
+            <a href="${kakaoUrl}" target="_blank" rel="noopener noreferrer" class="flex-1 text-center text-[11px] font-semibold py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition">카카오맵 길찾기</a>
+          </div>
+        </div>
+      `;
+      card.querySelector('#btn-map-card-detail').addEventListener('click', () => openDetailModal(course.id));
+      card.querySelector('#map-card-photo-input').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const url = URL.createObjectURL(file);
+        state.coursePhotos[course.id] = url;
+        showToast(`'${course.name}' 사진이 브라우저에 첨부되었습니다.`, 'success');
+        renderAll();
+      });
+    }
+
+    /*************************************************************************
+     * 6. 걸음 수 · 이동 거리 분석 대시보드 & 7일 차트 렌더링
+     *************************************************************************/
+    function renderAnalysisDashboard() {
+      const walkedKm = stepsToKm(state.todaySteps);
+      const avgKm = stepsToKm(state.avgSteps);
+      const remainSteps = Math.max(0, state.avgSteps - state.todaySteps);
+      const remainKm = stepsToKm(remainSteps);
+      const activeMin = Math.round(state.todaySteps / 100);
+
+      document.getElementById('summary-today-km').textContent = `${walkedKm.toFixed(1)} km`;
+      document.getElementById('summary-remain-km').textContent = remainKm <= 0 ? '달성 완료!' : `${remainKm.toFixed(1)} km`;
+
+      document.getElementById('analysis-walked-km').textContent = `${walkedKm.toFixed(2)} km`;
+      document.getElementById('analysis-walked-steps-sub').textContent = `${state.todaySteps.toLocaleString()}보 × ${state.strideCm}cm`;
+      document.getElementById('analysis-remain-km').textContent = remainKm <= 0 ? '목표 달성!' : `${remainKm.toFixed(2)} km`;
+      document.getElementById('analysis-remain-steps-sub').textContent = remainSteps <= 0
+        ? `평균보다 +${(state.todaySteps - state.avgSteps).toLocaleString()}보`
+        : `약 ${remainSteps.toLocaleString()}보 남음`;
+      document.getElementById('analysis-active-min').textContent = `약 ${activeMin}분`;
+      document.getElementById('analysis-avg-km').textContent = `${avgKm.toFixed(2)} km`;
+      document.getElementById('analysis-avg-steps-sub').textContent = `일 ${state.avgSteps.toLocaleString()}보`;
+      document.getElementById('stride-val-label').textContent = `${state.strideCm} cm`;
+
+      // 코스 환산 인사이트 문구
+      const insight = document.getElementById('analysis-insight-box');
+      if (remainKm <= 0) {
+        insight.innerHTML = `<strong>분석 결과:</strong> 오늘 이미 <strong>${walkedKm.toFixed(2)}km(${state.todaySteps.toLocaleString()}보)</strong>를 걸어 평소 평균을 달성했습니다! 학의천 산책로(2.0km) 같은 가벼운 회복 걷기로 마무리해 보세요.`;
+      } else {
+        const baegunRatio = Math.round((remainKm / 3.0) * 100);
+        const hakuiRatio = Math.round((remainKm / 2.0) * 100);
+        const estMin = Math.max(10, Math.round(remainSteps / 100));
+        insight.innerHTML = `<strong>분석 결과:</strong> 목표까지 <strong>${remainKm.toFixed(2)}km (약 ${remainSteps.toLocaleString()}보, 보통 걸음 약 ${estMin}분)</strong> 남았습니다. 이는 <strong>학의천(2.0km)의 약 ${hakuiRatio}%</strong> 또는 <strong>백운호수 둘레길(3.0km)의 약 ${baegunRatio}%</strong> 분량입니다.`;
+      }
+
+      // 최근 7일 SVG 차트
+      const chartData = [
+        ...state.weeklyHistory,
+        { label: '오늘', steps: state.todaySteps, isToday: true }
+      ];
+      const maxSteps = Math.max(state.avgSteps * 1.2, ...chartData.map((d) => d.steps), 4000);
+      const w = 560, h = 195, padL = 42, padR = 16, padT = 24, padB = 34;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      const barW = 36;
+      const stepX = plotW / chartData.length;
+      const yAt = (val) => padT + plotH - (val / maxSteps) * plotH;
+      const avgY = yAt(state.avgSteps);
+
+      const bars = chartData.map((d, i) => {
+        const cx = padL + i * stepX + stepX / 2;
+        const barH = Math.max(4, (d.steps / maxSteps) * plotH);
+        const y = padT + plotH - barH;
+        const km = stepsToKm(d.steps).toFixed(1);
+        const fill = d.isToday ? '#16a34a' : d.steps >= state.avgSteps ? '#38bdf8' : '#cbd5e1';
+        return `
+          <g>
+            <rect x="${cx - barW / 2}" y="${y}" width="${barW}" height="${barH}" rx="8" fill="${fill}" class="transition-all duration-300"/>
+            <text x="${cx}" y="${y - 6}" text-anchor="middle" font-size="10" font-weight="${d.isToday ? '800' : '600'}" fill="${d.isToday ? '#15803d' : '#475569'}">${km}km</text>
+            <text x="${cx}" y="${h - 16}" text-anchor="middle" font-size="11" font-weight="${d.isToday ? '800' : '500'}" fill="${d.isToday ? '#0f172a' : '#64748b'}">${d.label}</text>
+            <text x="${cx}" y="${h - 4}" text-anchor="middle" font-size="9" fill="#94a3b8">${d.steps.toLocaleString()}보</text>
+          </g>
+        `;
+      }).join('');
+
+      document.getElementById('weekly-chart-container').innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" class="w-full h-full">
+          <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#e2e8f0" stroke-width="1"/>
+          <line x1="${padL}" y1="${avgY}" x2="${w - padR}" y2="${avgY}" stroke="#0ea5e9" stroke-width="1.8" stroke-dasharray="5,4"/>
+          <text x="${padL - 5}" y="${avgY + 3}" text-anchor="end" font-size="9" font-weight="700" fill="#0284c7">평균</text>
+          <text x="${padL - 5}" y="${padT + 4}" text-anchor="end" font-size="9" fill="#94a3b8">${Math.round(maxSteps / 1000)}k</text>
+          ${bars}
+        </svg>
+      `;
+
+      const weekTotalSteps = chartData.reduce((acc, d) => acc + d.steps, 0);
+      const weekTotalKm = stepsToKm(weekTotalSteps);
+      const achievedDays = chartData.filter((d) => d.steps >= state.avgSteps).length;
+      document.getElementById('weekly-summary-footer').innerHTML = `
+        <span>주간 누적 이동: <strong class="text-slate-900">${weekTotalKm.toFixed(1)} km</strong> (${weekTotalSteps.toLocaleString()}보)</span>
+        <span>목표 달성 일수: <strong class="text-forest-700">${achievedDays} / 7일</strong></span>
+      `;
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const colors = type === 'success'
+        ? 'bg-forest-700 text-white'
+        : type === 'warn'
+        ? 'bg-amber-600 text-white'
+        : 'bg-slate-800 text-white';
+      el.className = `${colors} text-xs font-medium px-4 py-2.5 rounded-2xl shadow-lg pointer-events-auto animate-fade-up`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 260);
+      }, 2800);
+    }
+
+    function getActiveWeather() {
+      if (state.scenarioId !== 'custom') {
+        return SCENARIOS[state.scenarioId];
+      }
+      const { temp, windOffset, pop, pm25Level, startHour } = state.customWeather;
+      const feels = temp + windOffset;
+      const hourly = [];
+      for (let i = -1; i <= 5; i++) {
+        const h = Math.min(23, Math.max(0, startHour + i));
+        const delta = i <= 1 ? 0 : -(i - 1) * 0.7;
+        hourly.push({
+          h,
+          t: Math.round((temp + delta) * 10) / 10,
+          f: Math.round((feels + delta) * 10) / 10,
+          p: pop
+        });
+      }
+      let sky = '맑음';
+      if (pop >= 50) sky = temp <= 2 ? '눈 · 비' : '비';
+      else if (pop >= 30) sky = '구름 많음';
+      else if (feels <= -10) sky = '한파 · 맑음';
+
+      let advice = '현재 설정된 조건으로 산책로 적합도를 계산했습니다.';
+      if (feels <= -10) advice = '체감온도 -10℃ 이하의 강한 한파 조건입니다. 실내 활동 또는 짧은 평지 걷기를 권장합니다.';
+      else if (pop >= 50) advice = '강수확률이 높아 미끄럼 주의가 필요합니다. 산길·임도 코스는 제외됩니다.';
+      else if (pm25Level === '나쁨' || pm25Level === '매우나쁨') advice = '초미세먼지 나쁨 이상 조건입니다. 고강도 장거리 코스를 줄이고 마스크 착용을 권장합니다.';
+
+      return {
+        id: 'custom',
+        label: `직접 입력 (${String(startHour).padStart(2, '0')}:00 출발)`,
+        sky,
+        temp,
+        feels,
+        pop,
+        pm10: pm25Level === '매우나쁨' ? '나쁨 (95㎍/㎥)' : pm25Level === '나쁨' ? '나쁨 (82㎍/㎥)' : '보통 (38㎍/㎥)',
+        pm25Level,
+        pm25Label: pm25Level === '나쁨' || pm25Level === '매우나쁨' ? `${pm25Level} (주의)` : pm25Level,
+        startHour,
+        sunsetHour: 17.33,
+        hourly,
+        advice
+      };
+    }
+
+    function getRecommendedExtraMinutes() {
+      const deficit = state.avgSteps - state.todaySteps;
+      if (deficit <= 0) {
+        return { min: 20, max: 30, target: 25, isRecovery: true };
+      }
+      // 약 100보/분 기준 산출
+      const est = Math.round(deficit / 100);
+      const target = Math.max(20, Math.min(180, est));
+      return {
+        min: Math.max(15, target - 10),
+        max: target + 10,
+        target,
+        isRecovery: false
+      };
+    }
+
+    function calcKcal(durationMin, slopeBonus) {
+      if (!state.useWeight) return null;
+      const totalMet = state.met + slopeBonus;
+      const kcal = totalMet * ((3.5 * state.weightKg) / 200) * durationMin;
+      return Math.round(kcal);
+    }
+
+    /*************************************************************************
+     * 5. 추천 점수 엔진 및 안전 필터
+     *************************************************************************/
+    function evaluateCourses() {
+      const weather = getActiveWeather();
+      const rec = getRecommendedExtraMinutes();
+      const allCourses = [...DEFAULT_COURSES, ...state.customCourses];
+
+      const evaluated = allCourses.map((course) => {
+        const hasCoords = typeof course.lat === 'number' && typeof course.lon === 'number';
+        const distKm = hasCoords
+          ? haversineKm(state.location.lat, state.location.lon, course.lat, course.lon)
+          : 0.5;
+        const endHour = weather.startHour + (course.durationMin / 60);
+        const crossesSunset = weather.startHour < weather.sunsetHour && endHour > weather.sunsetHour;
+        const isAfterSunset = weather.startHour >= weather.sunsetHour;
+
+        const cautions = [];
+        let excluded = false;
+        let riskPenalty = 0;
+
+        // 1. 강수 필터
+        if (weather.pop >= 50 && course.isTrail) {
+          excluded = true;
+          cautions.push(`강수확률 ${weather.pop}%로 산길·임도·흙길 미끄럼 위험`);
+        } else if (weather.pop >= 50) {
+          riskPenalty += 12;
+          cautions.push('강수·결빙 주의 (방수 신발 권장)');
+        }
+
+        // 2. 한파 필터
+        if (weather.feels <= -10 && (course.durationMin >= 60 || course.isHighAltitude)) {
+          excluded = true;
+          cautions.push(`체감온도 ${weather.feels}℃ 한파로 장거리·고지대 제외`);
+        } else if (weather.feels <= -10) {
+          riskPenalty += 15;
+          cautions.push('한파 주의 (목도리·장갑 필수, 20분 이내 권장)');
+        }
+
+        // 3. 초미세먼지 필터
+        if (weather.pm25Level === '나쁨' || weather.pm25Level === '매우나쁨') {
+          if (course.durationMin >= 70 || course.isTrail) {
+            riskPenalty += 22;
+            cautions.push(`초미세먼지 '${weather.pm25Level}' — 장거리·고강도 감점 (마스크 권장)`);
+          } else {
+            riskPenalty += 8;
+            cautions.push(`초미세먼지 '${weather.pm25Level}' — 시간 단축·마스크 착용 권장`);
+          }
+        }
+
+        // 4. 일몰 필터
+        if ((crossesSunset || isAfterSunset) && course.isTrail) {
+          excluded = true;
+          cautions.push(`복귀 예상(${Math.floor(endHour)}:${String(Math.round((endHour % 1) * 60)).padStart(2, '0')})이 일몰(17:20) 이후로 어두운 숲길·산길 주의`);
+        } else if (crossesSunset || isAfterSunset) {
+          riskPenalty += 6;
+          cautions.push('일몰 후 구간 포함 (조명이 밝은 구간 이용 권장)');
+        }
+
+        // 5. 활동량 과부하 체크
+        if (rec.isRecovery && course.durationMin >= 80) {
+          riskPenalty += 18;
+          cautions.push('이미 평소 활동량 달성 — 무리한 장거리보다 회복 산책 권장');
+        }
+
+        // 점수 분해 계산 (최대 100점)
+        const diffMin = Math.abs(course.durationMin - rec.target);
+        const activityScore = Math.max(8, Math.round(50 - diffMin * 0.42));
+        const accessScore = Math.max(5, Math.round(25 - distKm * 2.1));
+        let weatherScore = 25;
+        if (weather.pop >= 50) weatherScore -= course.isTrail ? 20 : 8;
+        if (weather.feels <= -10) weatherScore -= course.isHighAltitude ? 20 : 10;
+        if (weather.pm25Level === '나쁨' || weather.pm25Level === '매우나쁨') {
+          weatherScore -= course.durationMin >= 70 ? 12 : 5;
+        }
+        weatherScore = Math.max(0, weatherScore);
+
+        const totalScore = Math.max(0, Math.min(100, activityScore + accessScore + weatherScore - riskPenalty));
+        const kcal = calcKcal(course.durationMin, course.slopeBonus || 0);
+        const estSteps = course.durationMin * 100;
+
+        return {
+          ...course,
+          distKm,
+          endHour,
+          crossesSunset,
+          isAfterSunset,
+          cautions,
+          excluded,
+          totalScore,
+          activityScore,
+          accessScore,
+          weatherScore,
+          riskPenalty,
+          kcal,
+          estSteps
+        };
+      });
+
+      const recommended = evaluated
+        .filter((c) => !c.excluded)
+        .sort((a, b) => b.totalScore - a.totalScore);
+      const cautionList = evaluated
+        .filter((c) => c.excluded)
+        .sort((a, b) => b.totalScore - a.totalScore);
+
+      return { recommended, cautionList, weather, rec };
+    }
+
+    /*************************************************************************
+     * 6. SVG 미니 날씨 그래프 렌더링
+     *************************************************************************/
+    function renderWeatherChart(weather, recDuration) {
+      const container = document.getElementById('weather-chart-container');
+      const data = weather.hourly;
+      const w = 520;
+      const h = 105;
+      const padL = 28;
+      const padR = 16;
+      const padT = 18;
+      const padB = 22;
+
+      const allVals = data.flatMap((d) => [d.t, d.f]);
+      const minV = Math.min(...allVals) - 2;
+      const maxV = Math.max(...allVals) + 2;
+      const range = Math.max(1, maxV - minV);
+
+      const xAt = (idx) => padL + (idx / (data.length - 1)) * (w - padL - padR);
+      const yAt = (val) => padT + ((maxV - val) / range) * (h - padT - padB);
+
+      const tempPoints = data.map((d, i) => `${xAt(i)},${yAt(d.t)}`).join(' ');
+      const feelPoints = data.map((d, i) => `${xAt(i)},${yAt(d.f)}`).join(' ');
+
+      // 출발~복귀 강조 영역
+      const startH = weather.startHour;
+      const endH = startH + recDuration / 60;
+      const hMin = data[0].h;
+      const hMax = data[data.length - 1].h;
+      const xFromHour = (hr) => {
+        const ratio = (hr - hMin) / Math.max(1, hMax - hMin);
+        return padL + Math.max(0, Math.min(1, ratio)) * (w - padL - padR);
+      };
+      const rx1 = xFromHour(startH);
+      const rx2 = Math.max(rx1 + 14, xFromHour(Math.min(hMax, endH)));
+
+      // 일몰 선
+      const showSunset = weather.sunsetHour >= hMin && weather.sunsetHour <= hMax;
+      const sunsetX = xFromHour(weather.sunsetHour);
+
+      let labels = '';
+      data.forEach((d, i) => {
+        const x = xAt(i);
+        const yT = yAt(d.t);
+        labels += `
+          <circle cx="${x}" cy="${yT}" r="3" fill="#0ea5e9" />
+          <text x="${x}" y="${yT - 7}" text-anchor="middle" font-size="10" font-weight="600" fill="#0f172a">${Math.round(d.t)}°</text>
+          <text x="${x}" y="${h - 5}" text-anchor="middle" font-size="10" fill="#64748b">${d.h}시</text>
+        `;
+      });
+
+      container.innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" class="w-full h-full overflow-visible">
+          <!-- 권장 산책 구간 하이라이트 -->
+          <rect x="${rx1}" y="${padT - 4}" width="${rx2 - rx1}" height="${h - padT - padB + 4}" rx="6" fill="#dcfce9" opacity="0.7" />
+          <text x="${(rx1 + rx2) / 2}" y="${padT + 8}" text-anchor="middle" font-size="9" font-weight="600" fill="#15803d">예상 산책 구간</text>
+
+          ${showSunset ? `
+            <line x1="${sunsetX}" y1="${padT - 4}" x2="${sunsetX}" y2="${h - padB}" stroke="#f59e0b" stroke-width="2" stroke-dasharray="3,2" />
+            <text x="${sunsetX}" y="${padT - 7}" text-anchor="middle" font-size="9" font-weight="700" fill="#b45309">일몰 17:20</text>
+          ` : ''}
+
+          <!-- 체감온도 라인 -->
+          <polyline fill="none" stroke="#16a34a" stroke-width="2" stroke-dasharray="4,3" points="${feelPoints}" />
+          <!-- 기온 라인 -->
+          <polyline fill="none" stroke="#0ea5e9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="${tempPoints}" />
+          ${labels}
+        </svg>
+      `;
+    }
+
+    function getWeatherIconSvg(weather) {
+      if (weather.pop >= 50) {
+        return `<svg class="w-8 h-8 text-sky-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 13v8"/><path d="M8 13v8"/><path d="M12 15v8"/><path d="M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/></svg>`;
+      }
+      if (weather.feels <= -10) {
+        return `<svg class="w-8 h-8 text-indigo-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/></svg>`;
+      }
+      return `<svg class="w-8 h-8 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`;
+    }
+
+    /*************************************************************************
+     * 7. 전체 UI 렌더링 함수
+     *************************************************************************/
+    function renderAll() {
+      // 1) 헤더 위치 및 기상청 격자
+      const grid = dfsXyConv(state.location.lat, state.location.lon);
+      document.getElementById('header-location-name').textContent = state.location.name;
+      document.getElementById('header-grid-badge').textContent = `격자 (${grid.nx}, ${grid.ny})`;
+      document.getElementById('add-coord-hint').textContent = `등록 위치: 현재 좌표 (${state.location.lat.toFixed(4)}, ${state.location.lon.toFixed(4)})에 핀이 저장됩니다.`;
+
+      // 2) 추천 평가 실행
+      const { recommended, cautionList, weather, rec } = evaluateCourses();
+
+      // 3) 요약 스트립: 날씨
+      document.getElementById('summary-scenario-label').textContent = weather.label;
+      document.getElementById('summary-temp').textContent = `${weather.temp}℃`;
+      document.getElementById('summary-feels').textContent = `${weather.feels}℃`;
+      document.getElementById('summary-sky').textContent = weather.sky;
+      document.getElementById('summary-pop').textContent = `${weather.pop}%`;
+      document.getElementById('summary-pm10').textContent = weather.pm10;
+      const pm25El = document.getElementById('summary-pm25');
+      pm25El.textContent = weather.pm25Label;
+      pm25El.className = 'text-sm font-bold mt-0.5 ' + (
+        weather.pm25Level === '좋음' ? 'text-sky-600' :
+        weather.pm25Level === '보통' ? 'text-emerald-700' :
+        'text-rose-600'
+      );
+
+      const sunsetBadge = document.getElementById('summary-sunset-badge');
+      if (weather.startHour >= weather.sunsetHour) {
+        sunsetBadge.textContent = '일몰 이후 (야간 주의)';
+        sunsetBadge.className = 'text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-full';
+      } else if (weather.sunsetHour - weather.startHour <= 1.5) {
+        sunsetBadge.textContent = '일몰 17:20 임박';
+        sunsetBadge.className = 'text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full';
+      } else {
+        sunsetBadge.textContent = '일몰 17:20 (여유)';
+        sunsetBadge.className = 'text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full';
+      }
+
+      document.getElementById('summary-weather-icon').innerHTML = getWeatherIconSvg(weather);
+      renderWeatherChart(weather, rec.target);
+
+      // 4) 요약 스트립: 활동량 도넛
+      const pct = Math.min(100, Math.round((state.todaySteps / state.avgSteps) * 100));
+      const circumference = 263.89;
+      const offset = circumference * (1 - pct / 100);
+      document.getElementById('activity-donut-arc').setAttribute('stroke-dashoffset', offset);
+      document.getElementById('activity-percent').textContent = `${pct}%`;
+      document.getElementById('summary-today-steps').textContent = state.todaySteps.toLocaleString();
+      document.getElementById('summary-avg-steps').textContent = state.avgSteps.toLocaleString();
+      document.getElementById('summary-rec-minutes').textContent = rec.isRecovery
+        ? '가벼운 회복 20~30분'
+        : `${rec.min}~${rec.max}분`;
+
+      const modeBadge = document.getElementById('activity-mode-badge');
+      if (rec.isRecovery) {
+        modeBadge.textContent = '가벼운 회복 산책 모드';
+        modeBadge.className = 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200';
+      } else {
+        modeBadge.textContent = '목표 달성 진행 중';
+        modeBadge.className = 'text-xs font-semibold px-2.5 py-0.5 rounded-full bg-forest-50 text-forest-700 border border-forest-200';
+      }
+
+      document.getElementById('weather-advice-banner').textContent = weather.advice;
+
+      // 한파 실내 대안 배너 표시
+      document.getElementById('indoor-alt-banner').classList.toggle('hidden', weather.feels > -10);
+
+      // 5) 탭 카운트 및 버튼 상태
+      document.getElementById('count-recommended').textContent = recommended.length;
+      document.getElementById('count-caution').textContent = cautionList.length;
+
+      const tabRecBtn = document.getElementById('tab-recommended');
+      const tabCauBtn = document.getElementById('tab-caution');
+      if (state.activeTab === 'recommended') {
+        tabRecBtn.className = 'px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-forest-600 text-white shadow-sm transition';
+        tabCauBtn.className = 'px-4 py-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 transition';
+      } else {
+        tabRecBtn.className = 'px-4 py-2 rounded-xl text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 transition';
+        tabCauBtn.className = 'px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-amber-600 text-white shadow-sm transition';
+      }
+
+      // 6) 코스 리스트 렌더링
+      const listEl = document.getElementById('courses-list');
+      const targetList = state.activeTab === 'recommended' ? recommended : cautionList;
+
+      if (targetList.length === 0) {
+        listEl.innerHTML = `
+          <div class="bg-white border border-slate-200/80 rounded-3xl p-8 text-center text-sm text-slate-500">
+            ${state.activeTab === 'recommended'
+              ? '현재 날씨 조건을 모두 충족하는 추천 코스가 없습니다. 조건부·주의 탭 또는 실내 활동 대안을 확인해 주세요.'
+              : '현재 조건에서 제외되거나 숨겨진 주의 코스가 없습니다.'}
+          </div>
+        `;
+      } else {
+        listEl.innerHTML = targetList.map((c, idx) => renderCourseCard(c, idx, state.activeTab === 'recommended')).join('');
+        // 카드 클릭 이벤트 연결
+        listEl.querySelectorAll('[data-course-id]').forEach((card) => {
+          card.addEventListener('click', (e) => {
+            if (e.target.closest('[data-delete-id]')) return;
+            openDetailModal(card.dataset.courseId);
+          });
+        });
+        // 사용자 추가 코스 삭제 버튼
+        listEl.querySelectorAll('[data-delete-id]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const delId = btn.dataset.deleteId;
+            state.customCourses = state.customCourses.filter((x) => x.id !== delId);
+            safeWriteStorage(STORAGE_KEY_CUSTOM_COURSES, state.customCourses);
+            showToast('추가한 산책로가 삭제되었습니다.');
+            renderAll();
+          });
+        });
+        // 카드 내 '지도에서 보기' 버튼
+        listEl.querySelectorAll('[data-focus-map-id]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            focusCourseOnMap(btn.dataset.focusMapId);
+          });
+        });
+      }
+
+      // 걸음 수 · 이동 거리 분석 대시보드 & 지도 갱신
+      renderAnalysisDashboard();
+      updateMap();
+
+      // API 미리보기 갱신
+      updateApiParamsPreview();
+    }
+
+    function renderCourseCard(c, idx, isRecommended) {
+      const rankBadge = isRecommended
+        ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${idx === 0 ? 'bg-forest-600 text-white' : 'bg-forest-50 text-forest-700 border border-forest-200'}">${idx + 1}위 · ${c.totalScore}점</span>`
+        : `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">제외/주의 · ${c.totalScore}점</span>`;
+
+      const kcalText = c.kcal !== null ? `<span>· 약 <strong>${c.kcal} kcal</strong></span>` : '';
+      const distText = `내 위치에서 직선 약 ${c.distKm.toFixed(1)} km`;
+      const courseSteps = kmToSteps(c.lengthKm);
+      const weather = getActiveWeather();
+
+      return `
+        <article data-course-id="${c.id}" class="bg-white border ${idx === 0 && isRecommended ? 'border-forest-300 ring-1 ring-forest-200' : 'border-slate-200/80'} rounded-3xl p-4 sm:p-5 shadow-sm hover:shadow-md hover:border-forest-300 transition cursor-pointer">
+          <div class="flex flex-col sm:flex-row gap-4">
+            <!-- 산책로 사진 / 날씨 반영 SVG 썸네일 -->
+            <div class="sm:w-36 shrink-0 rounded-2xl overflow-hidden border border-slate-200/70">
+              ${getTrailVisualHtml(c, weather, 'h-28 sm:h-full sm:min-h-[112px]')}
+            </div>
+
+            <div class="flex-1 min-w-0">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div class="flex flex-wrap items-center gap-1.5 mb-1.5">
+                    ${rankBadge}
+                    <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">${c.difficulty}</span>
+                    <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-skycard-50 text-skycard-600 border border-skycard-200/60">${c.surface}</span>
+                  </div>
+                  <h3 class="text-base font-bold text-slate-900">${c.name}</h3>
+                  <p class="text-xs text-slate-500 mt-0.5">${c.category} · <span class="text-skycard-600 font-semibold">${distText}</span></p>
+                </div>
+                <div class="text-left sm:text-right">
+                  <div class="text-sm font-bold text-slate-800">${c.lengthKm.toFixed(1)} km / ${c.durationMin}분</div>
+                  <div class="text-[11px] text-slate-500 mt-0.5">예상 +${courseSteps.toLocaleString()}보 ${kcalText}</div>
+                </div>
+              </div>
+
+              <!-- 점수 분해 바 -->
+              <div class="grid grid-cols-3 gap-2 mt-3.5">
+                <div class="bg-slate-50 rounded-xl p-2">
+                  <div class="flex justify-between text-[10px] text-slate-500 mb-1"><span>활동량 일치</span><strong class="text-slate-700">${c.activityScore}/50</strong></div>
+                  <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-forest-500 rounded-full" style="width:${(c.activityScore / 50) * 100}%"></div></div>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2">
+                  <div class="flex justify-between text-[10px] text-slate-500 mb-1"><span>접근성</span><strong class="text-slate-700">${c.accessScore}/25</strong></div>
+                  <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-skycard-500 rounded-full" style="width:${(c.accessScore / 25) * 100}%"></div></div>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2">
+                  <div class="flex justify-between text-[10px] text-slate-500 mb-1"><span>날씨·노면</span><strong class="text-slate-700">${c.weatherScore}/25</strong></div>
+                  <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden"><div class="h-full bg-emerald-500 rounded-full" style="width:${(c.weatherScore / 25) * 100}%"></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          ${c.cautions.length > 0 ? `
+            <div class="mt-3 flex flex-wrap gap-1.5">
+              ${c.cautions.map((msg) => `<span class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-xl">⚠ ${msg}</span>`).join('')}
+            </div>
+          ` : ''}
+
+          <div class="mt-3.5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="text-slate-500 truncate max-w-full sm:max-w-[55%]">${c.desc}</span>
+            <div class="flex items-center gap-2 shrink-0 ml-auto">
+              <button type="button" data-focus-map-id="${c.id}" class="text-[11px] font-semibold text-skycard-600 bg-skycard-50 hover:bg-skycard-100 border border-skycard-200 px-2.5 py-1 rounded-xl transition">지도에서 보기</button>
+              ${c.isCustom ? `<button type="button" data-delete-id="${c.id}" class="text-[11px] text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg">삭제</button>` : ''}
+              <span class="font-semibold text-forest-700">상세 보기 →</span>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    /*************************************************************************
+     * 8. 상세 보기 모달 및 산책 완료 기록
+     *************************************************************************/
+    function openDetailModal(courseId) {
+      const { recommended, cautionList, weather } = evaluateCourses();
+      const c = [...recommended, ...cautionList].find((x) => x.id === courseId);
+      if (!c) return;
+      state.selectedCourseId = courseId;
+
+      const startStr = `${String(weather.startHour).padStart(2, '0')}:00`;
+      const endH = Math.floor(c.endHour);
+      const endM = String(Math.round((c.endHour % 1) * 60)).padStart(2, '0');
+      const endStr = `${String(endH).padStart(2, '0')}:${endM}`;
+      const returnTemp = Math.round(weather.temp - (c.durationMin / 60) * 0.7);
+      const returnFeels = Math.round(weather.feels - (c.durationMin / 60) * 0.9);
+
+      const totalMet = (state.met + (c.slopeBonus || 0)).toFixed(1);
+      const metBlock = state.useWeight
+        ? `<div class="bg-forest-50 border border-forest-200 rounded-2xl p-3 text-xs text-forest-900">
+             <div class="font-bold mb-1">에너지 소모량 계산 (MET 공식 참고치)</div>
+             <div class="font-mono text-[11px] text-forest-800">
+               (${state.met} + 경사보정 ${c.slopeBonus || 0}) × (3.5 × ${state.weightKg}kg / 200) × ${c.durationMin}분 ≈ <strong>${c.kcal} kcal</strong>
+             </div>
+             <div class="text-[10px] text-forest-700 mt-1">※ 개인 컨디션과 보폭에 따라 달라질 수 있는 참고용 활동 에너지 추정치입니다.</div>
+           </div>`
+        : `<div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs text-slate-600">
+             좌측 패널에서 <strong>체중 입력(선택)</strong> 토글을 켜면 MET(${totalMet}) 기준 참고용 에너지 소모량이 표시됩니다.
+           </div>`;
+
+      const content = document.getElementById('modal-detail-content');
+      content.innerHTML = `
+        <div class="rounded-2xl overflow-hidden border border-slate-200 mb-4 -mt-1">
+          ${getTrailVisualHtml(c, weather, 'h-40')}
+        </div>
+        <div class="flex items-start justify-between gap-2 mb-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-forest-50 text-forest-700 border border-forest-200">종합 ${c.totalScore}점</span>
+              <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-skycard-50 text-skycard-600 border border-skycard-200">내 위치에서 약 ${c.distKm.toFixed(1)} km</span>
+            </div>
+            <h3 class="text-lg font-bold text-slate-900 mt-1.5">${c.name}</h3>
+            <p class="text-xs text-slate-500">${c.category} · ${c.lengthKm.toFixed(1)} km (약 ${kmToSteps(c.lengthKm).toLocaleString()}보) · ${c.durationNote || `약 ${c.durationMin}분`}</p>
+          </div>
+          <button type="button" data-close="modal-detail" class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <p class="text-sm text-slate-700 leading-relaxed mb-3">${c.desc}</p>
+
+        <div class="flex flex-wrap items-center gap-2 mb-4">
+          <button type="button" id="btn-detail-show-map" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-skycard-50 text-skycard-600 border border-skycard-200 hover:bg-skycard-100 transition">지도에서 위치·경로 확인</button>
+          <label class="text-xs font-medium px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer transition">
+            사진 첨부 · 변경
+            <input type="file" accept="image/*" id="detail-photo-input" class="hidden" />
+          </label>
+        </div>
+
+        <!-- 출발 -> 복귀 기온 변화 -->
+        <div class="grid grid-cols-2 gap-3 mb-4">
+          <div class="bg-skycard-50 border border-skycard-200 rounded-2xl p-3">
+            <div class="text-[11px] text-slate-500">출발 예상 (${startStr})</div>
+            <div class="text-base font-bold text-slate-900 mt-0.5">${weather.temp}℃ <span class="text-xs font-normal text-slate-600">(체감 ${weather.feels}℃)</span></div>
+          </div>
+          <div class="bg-skycard-50 border border-skycard-200 rounded-2xl p-3">
+            <div class="text-[11px] text-slate-500">복귀 예상 (${endStr})</div>
+            <div class="text-base font-bold text-slate-900 mt-0.5">${returnTemp}℃ <span class="text-xs font-normal text-slate-600">(체감 ${returnFeels}℃)</span></div>
+          </div>
+        </div>
+
+        ${metBlock}
+
+        <!-- 안전 체크리스트 -->
+        <div class="mt-4 bg-slate-50 border border-slate-200/80 rounded-2xl p-4">
+          <div class="text-xs font-bold text-slate-800 mb-2">외출 전 안전 체크리스트</div>
+          <ul class="text-xs text-slate-600 space-y-1.5 list-disc list-inside">
+            <li>체감온도에 맞는 겉옷·장갑·목도리 착용 (결빙·미끄럼 구간 주의)</li>
+            <li>미세먼지 주의 시 보건용 마스크 준비 및 충분한 수분 섭취</li>
+            <li>해가 지기 전(17:20 이전) 귀가 계획 확인 및 가족·보호자와 동선 공유</li>
+          </ul>
+        </div>
+
+        <div class="mt-5 flex flex-col sm:flex-row gap-2">
+          <button type="button" id="btn-complete-walk" class="flex-1 py-3 px-4 rounded-2xl bg-forest-600 hover:bg-forest-700 text-white text-sm font-bold shadow-sm transition">
+            이 코스로 산책 완료 기록하기 (+${c.estSteps.toLocaleString()}보)
+          </button>
+          <button type="button" data-close="modal-detail" class="py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition">닫기</button>
+        </div>
+      `;
+
+      content.querySelector('#btn-complete-walk').addEventListener('click', () => {
+        const addedSteps = kmToSteps(c.lengthKm);
+        state.todaySteps = Math.min(25000, state.todaySteps + addedSteps);
+        safeWriteStorage(STORAGE_KEY_STEPS, String(state.todaySteps));
+        document.getElementById('input-today-steps').value = Math.min(20000, state.todaySteps);
+        document.getElementById('today-steps-label').textContent = `${state.todaySteps.toLocaleString()}보`;
+        closeModal('modal-detail');
+        showToast(`${c.name} 산책 기록 완료! (${c.lengthKm.toFixed(1)}km / +${addedSteps.toLocaleString()}보 반영)`, 'success');
+        renderAll();
+      });
+
+      content.querySelector('#btn-detail-show-map').addEventListener('click', () => {
+        closeModal('modal-detail');
+        focusCourseOnMap(c.id);
+      });
+
+      content.querySelector('#detail-photo-input').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        state.coursePhotos[c.id] = URL.createObjectURL(file);
+        showToast(`'${c.name}' 사진이 적용되었습니다.`, 'success');
+        renderAll();
+        openDetailModal(c.id);
+      });
+
+      content.querySelectorAll('[data-close]').forEach((btn) => {
+        btn.addEventListener('click', () => closeModal(btn.dataset.close));
+      });
+
+      openModal('modal-detail');
+    }
+
+    function openModal(id) {
+      const m = document.getElementById(id);
+      m.classList.remove('hidden');
+      m.classList.add('flex');
+    }
+
+    function closeModal(id) {
+      const m = document.getElementById(id);
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function updateApiParamsPreview() {
+      const grid = dfsXyConv(state.location.lat, state.location.lon);
+      const weather = getActiveWeather();
+      const baseDate = '20261229';
+      const baseTime = `${String(weather.startHour).padStart(2, '0')}00`;
+      const preview = {
+        service: '기상청_단기예보 조회서비스 (getVilageFcst)',
+        dataType: 'JSON',
+        base_date: baseDate,
+        base_time: baseTime,
+        nx: grid.nx,
+        ny: grid.ny,
+        location_name: state.location.name
+      };
+      document.getElementById('api-params-preview').textContent = JSON.stringify(preview, null, 2);
+    }
+
+    /*************************************************************************
+     * 9. 이벤트 바인딩 초기화
+     *************************************************************************/
+    function initEvents() {
+      // 지역 프리셋 선택
+      document.getElementById('preset-location').addEventListener('change', (e) => {
+        const p = LOCATION_PRESETS[e.target.value];
+        if (p) {
+          state.location = { ...p };
+          state.isRealGps = false;
+          state.gpsAccuracy = null;
+          document.getElementById('header-gps-accuracy').textContent = '프리셋 위치';
+          document.getElementById('header-gps-accuracy').className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600';
+          document.getElementById('gps-live-status').textContent = `${p.name} 프리셋 좌표 기준으로 직선거리와 기상청 격자를 표시합니다.`;
+          showToast(`${p.name} 기준으로 격자와 지도를 갱신했습니다.`);
+          renderAll();
+          focusUserOnMap();
+        }
+      });
+
+      // GPS 현재 위치 수동 재감지
+      document.getElementById('btn-gps').addEventListener('click', () => {
+        detectUserGps(false);
+      });
+
+      // 지도 제어 버튼
+      document.getElementById('btn-map-my-loc').addEventListener('click', focusUserOnMap);
+      document.getElementById('btn-map-fit-all').addEventListener('click', fitAllOnMap);
+      document.getElementById('map-provider-select').addEventListener('change', (e) => {
+        setMapProvider(e.target.value, true);
+      });
+
+      // 실시간 이동 측정 버튼
+      document.getElementById('btn-track-toggle').addEventListener('click', toggleLiveTracking);
+      document.getElementById('btn-track-sim').addEventListener('click', simulateMoveStep);
+      document.getElementById('btn-track-apply').addEventListener('click', applyTrackedWalk);
+
+      // 보폭 슬라이더 & 키 기반 프리셋
+      const strideSlider = document.getElementById('input-stride');
+      strideSlider.value = state.strideCm;
+      strideSlider.addEventListener('input', (e) => {
+        state.strideCm = Number(e.target.value);
+        safeWriteStorage(STORAGE_KEY_STRIDE, String(state.strideCm));
+        renderAll();
+      });
+      document.querySelectorAll('.stride-preset').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.strideCm = Number(btn.dataset.stride);
+          strideSlider.value = state.strideCm;
+          safeWriteStorage(STORAGE_KEY_STRIDE, String(state.strideCm));
+          renderAll();
+        });
+      });
+
+      // 시나리오 버튼 전환
+      document.querySelectorAll('.scenario-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sc = btn.dataset.scenario;
+          state.scenarioId = sc;
+          document.querySelectorAll('.scenario-btn').forEach((b) => {
+            b.classList.remove('bg-forest-50', 'border-forest-400', 'text-forest-900', 'font-semibold');
+            b.classList.add('bg-slate-50', 'border-slate-200', 'text-slate-700');
+          });
+          btn.classList.remove('bg-slate-50', 'border-slate-200', 'text-slate-700');
+          btn.classList.add('bg-forest-50', 'border-forest-400', 'text-forest-900', 'font-semibold');
+          document.getElementById('custom-weather-panel').classList.toggle('hidden', sc !== 'custom');
+          renderAll();
+        });
+      });
+
+      // 커스텀 날씨 입력 이벤트
+      const bindCustom = (id, key, labelId, suffix = '') => {
+        document.getElementById(id).addEventListener('input', (e) => {
+          const v = Number(e.target.value);
+          state.customWeather[key] = v;
+          if (labelId) document.getElementById(labelId).textContent = `${v}${suffix}`;
+          renderAll();
+        });
+      };
+      bindCustom('custom-temp', 'temp', 'custom-temp-val', '℃');
+      bindCustom('custom-wind', 'windOffset', 'custom-wind-val', '℃');
+      bindCustom('custom-pop', 'pop', 'custom-pop-val', '%');
+      document.getElementById('custom-pm25').addEventListener('change', (e) => {
+        state.customWeather.pm25Level = e.target.value;
+        renderAll();
+      });
+      document.getElementById('custom-hour').addEventListener('change', (e) => {
+        state.customWeather.startHour = Number(e.target.value);
+        renderAll();
+      });
+
+      // 오늘 걸음 수 슬라이더 및 프리셋
+      const todaySlider = document.getElementById('input-today-steps');
+      todaySlider.value = state.todaySteps;
+      document.getElementById('today-steps-label').textContent = `${state.todaySteps.toLocaleString()}보`;
+      todaySlider.addEventListener('input', (e) => {
+        state.todaySteps = Number(e.target.value);
+        localStorage.setItem(STORAGE_KEY_STEPS, String(state.todaySteps));
+        document.getElementById('today-steps-label').textContent = `${state.todaySteps.toLocaleString()}보`;
+        renderAll();
+      });
+      document.querySelectorAll('.step-preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const v = Number(btn.dataset.steps);
+          state.todaySteps = v;
+          todaySlider.value = v;
+          localStorage.setItem(STORAGE_KEY_STEPS, String(v));
+          document.getElementById('today-steps-label').textContent = `${v.toLocaleString()}보`;
+          renderAll();
+        });
+      });
+
+      // 평소 평균 걸음 수
+      document.getElementById('input-avg-steps').addEventListener('input', (e) => {
+        state.avgSteps = Number(e.target.value);
+        document.getElementById('avg-steps-label').textContent = `${state.avgSteps.toLocaleString()}보`;
+        renderAll();
+      });
+
+      // 선호 강도(MET) 버튼
+      document.querySelectorAll('.met-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.met = Number(btn.dataset.met);
+          document.querySelectorAll('.met-btn').forEach((b) => {
+            b.className = 'met-btn text-[11px] py-2 px-1 rounded-xl border bg-slate-50 border-slate-200 text-slate-700 transition';
+          });
+          btn.className = 'met-btn text-[11px] py-2 px-1 rounded-xl border bg-forest-50 border-forest-400 text-forest-800 font-semibold transition';
+          renderAll();
+        });
+      });
+
+      // 체중 토글 및 슬라이더
+      document.getElementById('toggle-weight').addEventListener('change', (e) => {
+        state.useWeight = e.target.checked;
+        document.getElementById('weight-input-box').classList.toggle('hidden', !state.useWeight);
+        renderAll();
+      });
+      document.getElementById('input-weight').addEventListener('input', (e) => {
+        state.weightKg = Number(e.target.value);
+        document.getElementById('weight-val-label').textContent = `${state.weightKg} kg`;
+        renderAll();
+      });
+
+      // 탭 전환
+      document.getElementById('tab-recommended').addEventListener('click', () => {
+        state.activeTab = 'recommended';
+        renderAll();
+      });
+      document.getElementById('tab-caution').addEventListener('click', () => {
+        state.activeTab = 'caution';
+        renderAll();
+      });
+
+      // 모달 열기/닫기
+      document.getElementById('btn-open-add-course').addEventListener('click', () => openModal('modal-add-course'));
+      document.getElementById('btn-open-add-course-mobile').addEventListener('click', () => openModal('modal-add-course'));
+      document.getElementById('btn-open-api').addEventListener('click', () => openModal('modal-api'));
+      document.getElementById('btn-open-api-mobile').addEventListener('click', () => openModal('modal-api'));
+
+      document.querySelectorAll('[data-close]').forEach((btn) => {
+        btn.addEventListener('click', () => closeModal(btn.dataset.close));
+      });
+      ['modal-detail', 'modal-add-course', 'modal-api'].forEach((id) => {
+        document.getElementById(id).addEventListener('click', (e) => {
+          if (e.target.id === id) closeModal(id);
+        });
+      });
+
+      // 나만의 산책로 추가 폼
+      document.getElementById('form-add-course').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const surface = document.getElementById('add-surface').value;
+        const courseId = `custom_${Date.now()}`;
+        const photoInput = document.getElementById('add-photo');
+        const photoFile = photoInput && photoInput.files && photoInput.files[0];
+        if (photoFile) {
+          state.coursePhotos[courseId] = URL.createObjectURL(photoFile);
+        }
+        // 현재 위치 기준 살짝 떨어진 지점에 기본 핀 저장
+        const offsetLat = state.location.lat + 0.0025;
+        const offsetLon = state.location.lon + 0.0025;
+        const newCourse = {
+          id: courseId,
+          name: document.getElementById('add-name').value.trim(),
+          category: '사용자 추가 코스',
+          scene: surface.includes('산길') ? 'mountain' : surface.includes('숲길') ? 'forest' : surface.includes('데크') ? 'lake' : 'river',
+          lengthKm: Number(document.getElementById('add-length').value),
+          durationMin: Number(document.getElementById('add-duration').value),
+          difficulty: document.getElementById('add-difficulty').value,
+          surface,
+          slopeBonus: surface.includes('산길') ? 1.5 : surface.includes('숲길') ? 0.8 : 0.1,
+          lat: offsetLat,
+          lon: offsetLon,
+          path: [
+            [state.location.lat + 0.001, state.location.lon + 0.001],
+            [offsetLat, offsetLon],
+            [offsetLat + 0.002, offsetLon + 0.003]
+          ],
+          isHighAltitude: surface.includes('산길'),
+          isTrail: surface.includes('산길') || surface.includes('숲길'),
+          isCustom: true,
+          desc: document.getElementById('add-desc').value.trim() || '직접 추가한 맞춤형 산책 코스입니다.'
+        };
+        state.customCourses.unshift(newCourse);
+        state.selectedMapCourseId = courseId;
+        safeWriteStorage(STORAGE_KEY_CUSTOM_COURSES, state.customCourses);
+        e.target.reset();
+        closeModal('modal-add-course');
+        showToast(`'${newCourse.name}' 코스가 지도와 목록에 추가되었습니다.`, 'success');
+        renderAll();
+      });
+
+      // API 설정 복사 / 저장 / 초기화
+      document.getElementById('btn-copy-params').addEventListener('click', () => {
+        const text = document.getElementById('api-params-preview').textContent;
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        showToast('요청 파라미터가 클립보드에 복사되었습니다.', 'success');
+      });
+
+      document.getElementById('btn-save-api').addEventListener('click', () => {
+        const cfg = {
+          proxyUrl: document.getElementById('api-proxy-url').value.trim(),
+          apiKey: document.getElementById('api-key-input').value.trim()
+        };
+        localStorage.setItem(STORAGE_KEY_API, JSON.stringify(cfg));
+        closeModal('modal-api');
+        showToast('API 연동 설정이 로컬에 저장되었습니다.', 'success');
+      });
+
+      document.getElementById('btn-reset-storage').addEventListener('click', () => {
+        try {
+          localStorage.removeItem(STORAGE_KEY_STEPS);
+          localStorage.removeItem(STORAGE_KEY_CUSTOM_COURSES);
+          localStorage.removeItem(STORAGE_KEY_API);
+          localStorage.removeItem(STORAGE_KEY_STRIDE);
+          localStorage.removeItem(STORAGE_KEY_HISTORY);
+        } catch (err) {
+          // 무시
+        }
+        state.todaySteps = 5500;
+        state.strideCm = 68;
+        state.customCourses = [];
+        state.coursePhotos = {};
+        state.weeklyHistory = buildDefaultWeeklyHistory();
+        document.getElementById('input-today-steps').value = 5500;
+        document.getElementById('today-steps-label').textContent = '5,500보';
+        document.getElementById('input-stride').value = 68;
+        document.getElementById('api-proxy-url').value = '';
+        document.getElementById('api-key-input').value = '';
+        closeModal('modal-api');
+        showToast('모든 로컬 저장 기록이 초기화되었습니다.');
+        renderAll();
+      });
+
+      // 저장된 API 설정 불러오기
+      try {
+        const savedApi = JSON.parse(localStorage.getItem(STORAGE_KEY_API) || '{}');
+        if (savedApi.proxyUrl) document.getElementById('api-proxy-url').value = savedApi.proxyUrl;
+        if (savedApi.apiKey) document.getElementById('api-key-input').value = savedApi.apiKey;
+      } catch (err) {
+        // 무시
+      }
+    }
+
+    // 초기화 실행
+    window.addEventListener('DOMContentLoaded', () => {
+      initEvents();
+      renderAll();
+      // 앱 진입 시 GPS 위치 자동 감지 시도 (거부/미지원 시 의왕시 포일동으로 자동 유지)
+      detectUserGps(true);
+    });
+  </script>
+</body>
+</html>
